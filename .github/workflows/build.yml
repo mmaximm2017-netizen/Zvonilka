@@ -10,6 +10,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      VK_APP_ID: ${{ vars.VK_APP_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -27,25 +29,28 @@ jobs:
             cat app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt 2>/dev/null || true
             exit 1
           }
+      - name: Check VK integration compilation without a live login
+        if: env.VK_APP_ID == ''
+        run: gradle :app:compileDebugKotlin -PVK_APP_ID=1 --no-daemon
       - name: Verify standalone contact test APK
         run: |
           tools="$ANDROID_HOME/build-tools/35.0.0"
-          cp app/build/outputs/apk/debug/app-debug.apk Zvonilka-Test-0.12.19.apk
-          "$tools/apksigner" verify Zvonilka-Test-0.12.19.apk
-          "$tools/aapt" dump badging Zvonilka-Test-0.12.19.apk > /tmp/contact-test-badging.txt
+          cp app/build/outputs/apk/debug/app-debug.apk Zvonilka-Test-0.12.20.apk
+          "$tools/apksigner" verify Zvonilka-Test-0.12.20.apk
+          "$tools/aapt" dump badging Zvonilka-Test-0.12.20.apk > /tmp/contact-test-badging.txt
           grep -F "package: name='ru.zvonilka.prototype.contacttest'" /tmp/contact-test-badging.txt
           grep -F "application-label:'Звонилка Тест'" /tmp/contact-test-badging.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: Zvonilka-Test-0.12.19
-          path: Zvonilka-Test-0.12.19.apk
+          name: Zvonilka-Test-0.12.20
+          path: Zvonilka-Test-0.12.20.apk
       - name: Prepare local signing inputs (no private key in CI)
         run: |
           mkdir -p build/delivery
           cp app/build/outputs/apk/release/app-release-unsigned.apk build/delivery/app-release-unsigned.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/aapt" dump badging build/delivery/app-release-unsigned.apk > /tmp/stable-badging.txt
-          grep -F "package: name='ru.zvonilka.prototype.stable' versionCode='47' versionName='0.12.19'" /tmp/stable-badging.txt
+          grep -F "package: name='ru.zvonilka.prototype.stable' versionCode='48' versionName='0.12.20'" /tmp/stable-badging.txt
           "$tools/aapt" dump xmltree build/delivery/app-release-unsigned.apk AndroidManifest.xml > /tmp/stable-manifest.txt
           grep -F 'android.telecom.InCallService' /tmp/stable-manifest.txt
           cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" build/delivery/apksigner.jar

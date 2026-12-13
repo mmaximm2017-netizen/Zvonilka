@@ -687,6 +687,11 @@ class MainActivity : ComponentActivity() {
             SettingsGroup {
                 SettingsRow("Экспорт контактов","Сохранить копию в VCF",enabled=people.isNotEmpty(),onClick={export.launch("Zvonilka-contacts.vcf")})
                 HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                SettingsRow("Фото друзей из VK","Сопоставить с контактами",onClick={
+                    if (contactsOk && data.allowed(Manifest.permission.WRITE_CONTACTS))
+                        startActivity(Intent(this@MainActivity,VkPhotosActivity::class.java))
+                    else permissions.launch(arrayOf(Manifest.permission.READ_CONTACTS,Manifest.permission.WRITE_CONTACTS))
+                })
                 SettingsRow("Импорт контактов","Добавить контакты из VCF",enabled=data.allowed(Manifest.permission.WRITE_CONTACTS),onClick={importFile.launch(arrayOf("text/*","application/octet-stream"))})
             }
             SectionLabel("ВОЗМОЖНОСТИ")

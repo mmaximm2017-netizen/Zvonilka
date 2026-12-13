@@ -76,6 +76,31 @@ class PhoneData(private val context: Context) {
         cr.query(CC.RawContacts.CONTENT_URI,arrayOf(CC.RawContacts._ID),"${CC.RawContacts._ID}=? AND $local",arrayOf(id.toString()),null)?.use { require(it.moveToFirst()) { "Контакт недоступен или принадлежит другому аккаунту" } }
             ?: error("Не удалось проверить контакт")
     }
+    fun setVkPhoto(target: PersonRecord, image: ByteArray, original: ByteArray) {
+        val raw = ContentUris.withAppendedId(CC.RawContacts.CONTENT_URI, target.id)
+        val version = cr.query(raw, arrayOf(CC.RawContacts.VERSION),null,null,null)?.use {
+            if (it.moveToFirst()) it.getLong(0) else null
+        } ?: error("Контакт недоступен")
+        val current = localContacts().singleOrNull { it.id == target.id }
+        if (current == null || current.contactId != target.contactId || current.name != target.name ||
+            current.numbers != target.numbers || !current.photo.contentEquals(target.photo) ||
+            current.readOnly || !(current.writableLocal || current.writeFlagKnown))
+            throw VkError("Контакт изменился или доступен только для чтения. Откройте список заново.")
+        val mime = CC.CommonDataKinds.Photo.CONTENT_ITEM_TYPE
+        val where = "${CC.Data.RAW_CONTACT_ID}=? AND ${CC.Data.MIMETYPE}=?"
+        val args = arrayOf(target.id.toString(),mime)
+        val count = cr.query(CC.Data.CONTENT_URI,arrayOf(CC.Data._ID),where,args,null)?.use { it.count }
+            ?: error("Нет доступа")
+        require(count <= 1)
+        val guard = ContentProviderOperation.newAssertQuery(raw)
+            .withValue(CC.RawContacts.VERSION,version).withExpectedCount(1).build()
+        val change = if (count == 0) ContentProviderOperation.newInsert(CC.Data.CONTENT_URI)
+            .withValue(CC.Data.RAW_CONTACT_ID,target.id).withValue(CC.Data.MIMETYPE,mime)
+        else ContentProviderOperation.newUpdate(CC.Data.CONTENT_URI).withSelection(where,args).withExpectedCount(1)
+        cr.applyBatch(CC.AUTHORITY,arrayListOf(guard,change.withValue(CC.CommonDataKinds.Photo.PHOTO,image).build()))
+        runCatching { CallPhotoStore.write(context,target.id,image,original,thumbnail(target.id)) }
+    }
+
     fun save(id: Long?, name: String, numbers: List<String>, photo: ByteArray?, replacePhoto: Boolean, sourcePhoto: ByteArray? = null): Long {
         require(name.isNotBlank()) { "Введите имя" }
         val nums=numbers.map(NumberTools::clean).filter { it.isNotBlank() }.distinctBy(NumberTools::key)

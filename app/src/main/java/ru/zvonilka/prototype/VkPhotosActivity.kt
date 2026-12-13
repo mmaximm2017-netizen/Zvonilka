@@ -1,0 +1,197 @@
+package ru.zvonilka.prototype
+
+import android.os.Bundle
+import android.graphics.BitmapFactory
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.*
+
+class VkPhotosActivity : ComponentActivity() {
+    private val downloads = Dispatchers.IO.limitedParallelism(2)
+    private val book by lazy { PhoneData(this) }
+    private var contacts by mutableStateOf(emptyList<PersonRecord>())
+    private var friends by mutableStateOf(emptyList<VkFriend>())
+    private var selected by mutableStateOf<VkFriend?>(null)
+    private var target by mutableStateOf<PersonRecord?>(null)
+    private var source by mutableStateOf<ByteArray?>(null)
+    private var status by mutableStateOf("")
+    private var busy by mutableStateOf(false)
+    private lateinit var signIn: () -> Unit
+    private val file = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) perform {
+            val rows = withContext(Dispatchers.IO) {
+                VkApi.parse(requireNotNull(contentResolver.openInputStream(uri)).vkBytes()).second.distinctBy { it.id }
+            }
+            showFriends(rows)
+        }
+    }
+
+    private fun perform(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        status = ""
+        lifecycleScope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (e: VkError) { status = e.hint }
+            catch (_: Exception) { status = "Не удалось выполнить действие. Проверьте сеть, файл и доступ к контактам." }
+            finally { busy = false }
+        }
+    }
+
+    private suspend fun showFriends(rows: List<VkFriend>) {
+        contacts = withContext(Dispatchers.IO) { book.localContacts() }
+        friends = rows
+        status = if (rows.isEmpty()) "Список друзей пуст" else ""
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        signIn = setupVk(this) { token ->
+            if (token == null) status = "Вход в VK отменён или недоступен"
+            else perform { showFriends(withContext(Dispatchers.IO) { VkApi.load(token) }) }
+        }
+        setContent { PhoneTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
+    }
+
+    @Composable private fun Screen() {
+        var query by remember { mutableStateOf("") }
+        val friend = selected
+        val matches = remember(friends,contacts) { vkPairs(friends,contacts) }
+        fun back() {
+            if (friend == null) finish() else { selected = null; query = ""; status = "" }
+        }
+        androidx.activity.compose.BackHandler(enabled = source == null) { if (!busy) back() }
+        Column(Modifier.safeDrawingPadding().padding(horizontal=16.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                TextButton(enabled=!busy,onClick={back()}) { Text("Назад") }
+                Text(friend?.name ?: "Друзья ВКонтакте",style=MaterialTheme.typography.titleLarge)
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (status.isNotEmpty()) Text(status,Modifier.padding(vertical=8.dp))
+            if (friend == null) {
+                if (vkConfigured) Button(enabled=!busy,onClick={ signIn() }) { Text("Загрузить друзей из VK") }
+                else Text("Для входа нужен ID приложения VK. Можно открыть JSON с ответом friends.get.")
+                TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) {
+                    Text("Открыть список из JSON")
+                }
+                if (friends.isEmpty()) {
+                    Text("Сравнение имён проходит на телефоне. Контакты не отправляются в VK. Фото меняется только после подтверждения.")
+                    return@Column
+                }
+                Text("Друзей: ${friends.size} · Совпадений: ${matches.size}")
+            } else {
+                Text("Выберите контакт. Фото может синхронизироваться с его аккаунтом.")
+            }
+            OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,
+                placeholder={ Text(if (friend==null) "Найти друга" else "Имя или номер контакта") })
+            key(friend?.id) {
+                if (friend == null) {
+                    val rows = remember(query,friends,matches) {
+                        friends.filter { it.name.contains(query.trim(),true) }.sortedByDescending { it.id in matches }
+                    }
+                    LazyColumn {
+                        items(rows,key={it.id}) { f ->
+                            val match = matches[f.id]
+                            val hint = when {
+                                f.url == null -> "Нет доступного фото"
+                                match == null -> "Выбрать контакт вручную"
+                                else -> "Совпадение · ${match.name} ${match.primary}"
+                            }
+                            ListItem(headlineContent={Text(f.name)},supportingContent={Text(hint)},
+                                leadingContent={Avatar(f)},
+                                modifier=Modifier.clickable(enabled=!busy && f.url!=null) { selected=f; query=""; status="" })
+                        }
+                    }
+                } else {
+                    val rows = remember(query,contacts,friend) {
+                        contacts.filter { p -> p.name.contains(query.trim(),true) || p.numbers.any { it.contains(query.trim()) } }
+                            .sortedByDescending { it.id == matches[friend.id]?.id }
+                    }
+                    if (rows.isEmpty()) Text("Нет доступных контактов")
+                    LazyColumn {
+                        items(rows,key={it.id}) { p ->
+                            val allowed = !p.readOnly && (p.writableLocal || p.writeFlagKnown)
+                            val label = when {
+                                !allowed -> "Только чтение"
+                                p.photo != null -> "Заменить фото"
+                                else -> "Добавить фото"
+                            }
+                            ListItem(headlineContent={Text(p.name)},supportingContent={Text(p.primary)},
+                                trailingContent={Text(label)},modifier=Modifier.clickable(enabled=allowed && !busy) {
+                                    perform {
+                                        val bytes = withContext(Dispatchers.IO) { book.importPhoto(VkApi.photo(requireNotNull(friend.url))) }
+                                        target=p
+                                        source=bytes
+                                    }
+                                })
+                        }
+                    }
+                }
+            }
+        }
+        val p = target
+        val img = source
+        if (p != null && img != null) key(p.id) {
+            var cropped by remember { mutableStateOf<ByteArray?>(null) }
+            val ready = cropped
+            if (ready == null) PhotoCropEditor(img,p.name,onSave={cropped=it},onDismiss={source=null})
+            else AlertDialog(onDismissRequest={source=null},
+                title={Text(if(p.photo==null) "Установить фото?" else "Заменить текущее фото?")},
+                text={ Column {
+                    Text("${friend?.name} → ${p.name}\n${p.primary}")
+                    Row { p.photo?.let { Preview(it) }; Preview(ready) }
+                } },
+                dismissButton={TextButton(onClick={source=null}) {Text("Отмена")}},
+                confirmButton={TextButton(onClick={
+                    source=null
+                    perform {
+                        withContext(Dispatchers.IO) { book.setVkPhoto(p,ready,img) }
+                        selected=null
+                        query=""
+                        contacts=withContext(Dispatchers.IO) { book.localContacts() }
+                        status="Фото сохранено · ${p.name}"
+                    }
+                }) {Text("Сохранить")}})
+        }
+    }
+
+    @Composable private fun Preview(bytes: ByteArray) {
+        remember(bytes) { BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap() }?.let {
+            Image(it,null,Modifier.padding(4.dp).size(84.dp).clip(CircleShape),contentScale=ContentScale.Crop)
+        }
+    }
+
+    @Composable private fun Avatar(f: VkFriend) {
+        val bitmap by produceState<android.graphics.Bitmap?>(null,f.url) {
+            val url = f.url ?: return@produceState
+            value=withContext(downloads) {
+                runCatching {
+                    val bytes=book.importPhoto(VkApi.photo(url))
+                    BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply { inSampleSize=4 })
+                }.getOrNull()
+            }
+        }
+        Box(Modifier.size(46.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment=Alignment.Center) {
+            Text(f.name.take(1))
+            bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop) }
+        }
+    }
+}
