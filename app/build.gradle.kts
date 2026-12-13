@@ -14,9 +14,10 @@ android {
         minSdk = 29
         targetSdk = 35
         if (vkAppId != null) resValue("integer", "com_vk_sdk_AppId", vkAppId.toString())
-        versionCode = 48
-        versionName = "0.12.20"
+        versionCode = 49
+        versionName = "0.12.21"
     }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     buildTypes {
         getByName("release") { applicationIdSuffix = ".stable" }
         getByName("debug") { applicationIdSuffix = ".contacttest" }
@@ -40,5 +41,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("io.github.kyant0:backdrop:1.0.0")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("junit:junit:4.13.2")
 }

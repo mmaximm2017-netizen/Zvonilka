@@ -31,7 +31,8 @@ class VkPhotosActivity : ComponentActivity() {
     private var source by mutableStateOf<ByteArray?>(null)
     private var status by mutableStateOf("")
     private var busy by mutableStateOf(false)
-    private lateinit var signIn: () -> Unit
+    private var signIn: (() -> Unit)? = null
+    internal val loginReady get() = signIn != null
     private val file = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) perform {
             val rows = withContext(Dispatchers.IO) {
@@ -63,11 +64,23 @@ class VkPhotosActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        signIn = setupVk(this) { token ->
-            if (token == null) status = "VK не выдал доступ. Проверьте вход и разрешение на список друзей."
-            else perform { showFriends(withContext(Dispatchers.IO) { VkApi.load(token) }) }
+        signIn = try {
+            setupVk(this) { token ->
+                if (token == null) status = "VK не выдал доступ. Проверьте вход и разрешение на список друзей."
+                else perform { showFriends(withContext(Dispatchers.IO) { VkApi.load(token) }) }
+            }
+        } catch (e: Exception) {
+            startupFailure(e)
+        } catch (e: LinkageError) {
+            startupFailure(e)
         }
         setContent { PhoneTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
+    }
+
+    private fun startupFailure(error: Throwable): Nothing? {
+        CallDiagnostics.record(this, "vk_setup", error)
+        status = "Не удалось запустить VK. Код: " + error.javaClass.simpleName
+        return null
     }
 
     @Composable private fun Screen() {
@@ -86,9 +99,9 @@ class VkPhotosActivity : ComponentActivity() {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (status.isNotEmpty()) Text(status,Modifier.padding(vertical=8.dp))
             if (friend == null) {
-                if (vkConfigured) Button(enabled=!busy,onClick={ signIn() }) { Text("Загрузить друзей из VK") }
-                else Text("Для входа нужен ID приложения VK. Можно открыть JSON с ответом friends.get.")
-                if (!vkConfigured) TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) {
+                if (vkConfigured && loginReady) Button(enabled=!busy,onClick={ signIn?.invoke() }) { Text("Загрузить друзей из VK") }
+                else if (!vkConfigured) Text("Для входа нужен ID приложения VK. Можно открыть JSON с ответом friends.get.")
+                if (!vkConfigured || !loginReady) TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) {
                     Text("Открыть список из JSON")
                 }
                 if (friends.isEmpty()) {
