@@ -13,7 +13,8 @@ import org.robolectric.annotation.Config
 class VkStartupTest {
     @Test fun coldStartRegistersLoginBeforeStart() {
         val controller = Robolectric.buildActivity(VkPhotosActivity::class.java).create()
-        assertTrue("VK launcher missing", controller.get().loginReady)
+        val events = controller.get().getSharedPreferences("call_diagnostics", 0).getString("events","")
+        assertTrue("VK launcher missing: $events", controller.get().loginReady)
         controller.destroy()
     }
 }
