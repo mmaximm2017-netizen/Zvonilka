@@ -64,7 +64,7 @@ class VkPhotosActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         signIn = setupVk(this) { token ->
-            if (token == null) status = "Вход в VK отменён или недоступен"
+            if (token == null) status = "VK не выдал доступ. Проверьте вход и разрешение на список друзей."
             else perform { showFriends(withContext(Dispatchers.IO) { VkApi.load(token) }) }
         }
         setContent { PhoneTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
@@ -88,7 +88,7 @@ class VkPhotosActivity : ComponentActivity() {
             if (friend == null) {
                 if (vkConfigured) Button(enabled=!busy,onClick={ signIn() }) { Text("Загрузить друзей из VK") }
                 else Text("Для входа нужен ID приложения VK. Можно открыть JSON с ответом friends.get.")
-                TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) {
+                if (!vkConfigured) TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) {
                     Text("Открыть список из JSON")
                 }
                 if (friends.isEmpty()) {

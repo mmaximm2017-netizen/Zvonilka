@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-val vkAppId = providers.gradleProperty("VK_APP_ID").orElse(providers.environmentVariable("VK_APP_ID")).orNull?.toIntOrNull()?.takeIf { it > 0 }
+val vkAppId: Int? = ( providers.gradleProperty("VK_APP_ID").orElse(providers.environmentVariable("VK_APP_ID")).orNull?.ifBlank { null }?.toIntOrNull() ?: 54962022).takeIf { it > 0 }
 android {
     sourceSets["main"].java.srcDir(if (vkAppId == null) "src/noVk/java" else "src/vk/java")
     namespace = "ru.zvonilka.prototype"

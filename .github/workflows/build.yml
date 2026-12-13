@@ -11,7 +11,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      VK_APP_ID: ${{ vars.VK_APP_ID }}
+      VK_APP_ID: "54962022"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -29,9 +29,6 @@ jobs:
             cat app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt 2>/dev/null || true
             exit 1
           }
-      - name: Check VK integration compilation without a live login
-        if: env.VK_APP_ID == ''
-        run: gradle :app:compileDebugKotlin -PVK_APP_ID=1 --no-daemon
       - name: Verify standalone contact test APK
         run: |
           tools="$ANDROID_HOME/build-tools/35.0.0"
