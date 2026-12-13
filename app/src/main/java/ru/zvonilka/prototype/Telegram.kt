@@ -54,7 +54,7 @@ internal object Vault {
 
 internal object Telegram {
     private val scope = CoroutineScope(SupervisorJob()+Dispatchers.IO)
-    private var client: Client? = null
+    @Volatile private var client: Client? = null
     val stage = MutableStateFlow(Stage.KEYS)
     val error = MutableStateFlow("")
     private var parametersSent = false
@@ -82,10 +82,12 @@ internal object Telegram {
             client = Client.create({ obj ->
                 if (obj is T.UpdateAuthorizationState) handle(obj.authorizationState)
             },null,null)
-            parameters()
         } catch (_: LinkageError) {
             stage.value = Stage.OTHER
             error.value = "Библиотека Telegram недоступна на этом устройстве."
+        } catch (_: Exception) {
+            stage.value = Stage.OTHER
+            error.value = "Не удалось запустить Telegram."
         }
     }
 
@@ -164,7 +166,7 @@ internal object Telegram {
 
     suspend fun contacts(): List<TgPerson> {
         val ids = ask(T.GetContacts()).userIds
-        return ids.mapNotNull { id ->
+        return ids.asList().mapNotNull { id ->
             val u = ask(T.GetUser(id))
             if (u.type !is T.UserTypeRegular) return@mapNotNull null
             val p = u.profilePhoto

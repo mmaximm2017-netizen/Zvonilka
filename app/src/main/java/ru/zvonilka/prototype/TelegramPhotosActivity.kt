@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -130,6 +129,9 @@ class TelegramPhotosActivity : ComponentActivity() {
     @Composable private fun Screen() {
         val stage by Telegram.stage.collectAsState()
         val failure by Telegram.error.collectAsState()
+        LaunchedEffect(stage) {
+            if (stage!=Stage.READY) { friends=emptyList(); selected=null; source=null; target=null }
+        }
         var query by remember { mutableStateOf("") }
         var showBackups by remember { mutableStateOf(false) }
         var undo by remember { mutableStateOf<PersonRecord?>(null) }
@@ -229,7 +231,7 @@ class TelegramPhotosActivity : ComponentActivity() {
                 }
             }
         }
-        if (batch.isNotEmpty()) AlertDialog(onDismissRequest={batch=emptyList()},
+        if (stage==Stage.READY && batch.isNotEmpty()) AlertDialog(onDismissRequest={batch=emptyList()},
             title={Text("Перенести фото · ${batch.size}?")},
             text={Text("По всем точным совпадениям списка, независимо от поиска. Будет заменено существующих фото: ${batch.count { it.second.photo!=null }}. Исходные фото сохранятся на телефоне. Изменения могут синхронизироваться с аккаунтом контактов.")},
             dismissButton={TextButton(onClick={batch=emptyList()}){Text("Отмена")}},

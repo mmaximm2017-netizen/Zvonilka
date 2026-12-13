@@ -12,6 +12,11 @@ import org.robolectric.annotation.Config
 class TelegramContactsTest {
     private val user=TgPerson(1,"Test","79990000001",1,2,3)
     private val person=PersonRecord(2,"Друг",listOf("8 (999) 000-00-01"))
+    @Test fun changedPhotoOrContactIsDetectable() {
+        assertNotEquals(identity(person),identity(person.copy(numbers=listOf("79990000002"))))
+        assertNotEquals(digest(byteArrayOf(1)),digest(byteArrayOf(2)))
+        assertEquals(identity(person),identity(person.copy(photo=byteArrayOf(3))))
+    }
     @Test fun startupDoesNotRequireTelegram() {
         val c=Robolectric.buildActivity(TelegramPhotosActivity::class.java).create()
         assertFalse(c.get().isFinishing)
