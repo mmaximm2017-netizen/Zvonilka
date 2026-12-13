@@ -33,6 +33,25 @@ class VkPhotosActivity : ComponentActivity() {
     private var status by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private var attempted by mutableStateOf(false)
+    private val shots = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) perform {
+            val rows = withContext(Dispatchers.IO) {
+                VkShots.load(applicationContext,uris) { n ->
+                    withContext(Dispatchers.Main) { status = "Снимок $n из ${uris.size}" }
+                }
+            }
+            if (rows.isEmpty()) throw VkError("Строки не найдены. Нужен снимок списка друзей VK с кнопками сообщений справа.")
+            val combined = (friends.filter { it.localPhoto != null } + rows).distinctBy { it.localPhoto.contentHashCode() }
+            showFriends(combined.take(500))
+            status = if (combined.size > 500) "Показаны первые 500 записей" else "Проверьте имена и фотографии перед сохранением."
+        }
+    }
+    private val fullPhoto = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) perform {
+            val photo = withContext(Dispatchers.IO) { book.photo(uri) }
+            selected = VkFriend(Long.MIN_VALUE,"Фото из галереи",null,photo)
+        }
+    }
     private val file = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) perform {
             val rows = withContext(Dispatchers.IO) {
@@ -130,15 +149,14 @@ class VkPhotosActivity : ComponentActivity() {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (status.isNotEmpty()) Text(status,Modifier.padding(vertical=8.dp))
             if (friend == null) {
-                Button(enabled=!busy,onClick={ openVk(false) }) { Text("Войти через VK ID и загрузить друзей") }
-                if (attempted && friends.isEmpty()) TextButton(enabled=!busy,onClick={ openVk(true) }) {
-                    Text("Запросить доступ к друзьям")
-                }
-                if (attempted && friends.isEmpty()) TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) {
-                    Text("Открыть список из JSON")
+                Button(enabled=!busy,onClick={shots.launch(arrayOf("image/*"))}) {
+                    Text(if (friends.isEmpty()) "Выбрать скриншоты VK" else "Добавить скриншоты")
                 }
                 if (friends.isEmpty()) {
-                    Text("Сравнение имён проходит на телефоне. Контакты не отправляются в VK. Фото меняется только после подтверждения.")
+                    Text("Откройте список друзей в VK и сделайте снимки экрана. Выберите сразу несколько. Имена и фото распознаются на телефоне.")
+                    TextButton(enabled=!busy,onClick={fullPhoto.launch(arrayOf("image/*"))}) { Text("Выбрать отдельное фото") }
+                    TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) { Text("Открыть список из JSON") }
+                    TextButton(enabled=!busy,onClick={openVk(attempted)}) { Text("Вход через VK ID") }
                     return@Column
                 }
                 Text("Друзей: ${friends.size} · Совпадений: ${matches.size}")
@@ -156,13 +174,13 @@ class VkPhotosActivity : ComponentActivity() {
                         items(rows,key={it.id}) { f ->
                             val match = matches[f.id]
                             val hint = when {
-                                f.url == null -> "Нет доступного фото"
+                                f.url == null && f.localPhoto == null -> "Нет доступного фото"
                                 match == null -> "Выбрать контакт вручную"
                                 else -> "Совпадение · ${match.name} ${match.primary}"
                             }
                             ListItem(headlineContent={Text(f.name)},supportingContent={Text(hint)},
                                 leadingContent={Avatar(f)},
-                                modifier=Modifier.clickable(enabled=!busy && f.url!=null) { selected=f; query=""; status="" })
+                                modifier=Modifier.clickable(enabled=!busy && (f.url!=null || f.localPhoto!=null)) { selected=f; query=""; status="" })
                         }
                     }
                 } else {
@@ -182,7 +200,7 @@ class VkPhotosActivity : ComponentActivity() {
                             ListItem(headlineContent={Text(p.name)},supportingContent={Text(p.primary)},
                                 trailingContent={Text(label)},modifier=Modifier.clickable(enabled=allowed && !busy) {
                                     perform {
-                                        val bytes = withContext(Dispatchers.IO) { book.importPhoto(VkApi.photo(requireNotNull(friend.url))) }
+                                        val bytes = withContext(Dispatchers.IO) { friend.localPhoto ?: book.importPhoto(VkApi.photo(requireNotNull(friend.url))) }
                                         target=p
                                         source=bytes
                                     }
@@ -225,7 +243,8 @@ class VkPhotosActivity : ComponentActivity() {
     }
 
     @Composable private fun Avatar(f: VkFriend) {
-        val bitmap by produceState<android.graphics.Bitmap?>(null,f.url) {
+        val bitmap by produceState<android.graphics.Bitmap?>(null,f.id) {
+            f.localPhoto?.let { value=BitmapFactory.decodeByteArray(it,0,it.size); return@produceState }
             val url = f.url ?: return@produceState
             value=withContext(downloads) {
                 runCatching {

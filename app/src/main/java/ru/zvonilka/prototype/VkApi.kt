@@ -7,7 +7,7 @@ import java.io.InputStream
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.delay
 
-internal data class VkFriend(val id: Long, val name: String, val url: String?)
+internal data class VkFriend(val id: Long, val name: String, val url: String?, val localPhoto: ByteArray? = null)
 
 internal fun vkName(value: String): String {
     val words = value.lowercase().replace('ё','е').trim().split(Regex("\\s+"))
@@ -74,6 +74,7 @@ internal object VkApi {
         root.optJSONObject("error")?.let {
             val code = it.optInt("error_code")
             throw VkError(when(code) {
+                1051 -> "Для этого типа входа VK закрыл список друзей. Выберите скриншоты."
                 5 -> "Сеанс VK истёк. Войдите заново."
                 7,15,27,30 -> "VK ограничил доступ к друзьям. Код $code."
                 else -> "Ошибка VK ($code). Попробуйте позже."
