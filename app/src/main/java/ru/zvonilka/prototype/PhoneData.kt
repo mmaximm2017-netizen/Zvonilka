@@ -20,7 +20,8 @@ class PhoneData(private val context: Context) {
     private val cr get() = context.contentResolver
     private val local = "(${CC.RawContacts.ACCOUNT_TYPE} IS NULL OR ${CC.RawContacts.ACCOUNT_TYPE} = 'vnd.sec.contact.phone') AND ${CC.RawContacts.DELETED} = 0"
     fun allowed(permission: String) = context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    fun localContacts(): List<PersonRecord> {
+    fun localContacts(): List<PersonRecord> = queryPeople(null)
+    private fun queryPeople(one: Long?): List<PersonRecord> {
         if (!allowed(android.Manifest.permission.READ_CONTACTS)) return emptyList()
         val ids = mutableListOf<Long>()
         val writable = mutableSetOf<Long>()
@@ -31,7 +32,7 @@ class PhoneData(private val context: Context) {
         // Let each provider return its supported columns. Some OEMs reject an
         // explicit request for RAW_CONTACT_IS_READ_ONLY before returning a cursor.
         var writeFlagKnown=false
-        cr.query(CC.RawContacts.CONTENT_URI, null, "${CC.RawContacts.DELETED} = 0", null, null)?.use { c ->
+        cr.query(CC.RawContacts.CONTENT_URI, null, "${CC.RawContacts.DELETED} = 0" + if(one==null) "" else " AND ${CC.RawContacts._ID}=?", one?.let { arrayOf(it.toString()) }, null)?.use { c ->
             val idCol=c.getColumnIndexOrThrow(CC.RawContacts._ID)
             val nameCol=c.getColumnIndexOrThrow(CC.RawContacts.ACCOUNT_NAME)
             val typeCol=c.getColumnIndexOrThrow(CC.RawContacts.ACCOUNT_TYPE)
@@ -76,16 +77,18 @@ class PhoneData(private val context: Context) {
         cr.query(CC.RawContacts.CONTENT_URI,arrayOf(CC.RawContacts._ID),"${CC.RawContacts._ID}=? AND $local",arrayOf(id.toString()),null)?.use { require(it.moveToFirst()) { "Контакт недоступен или принадлежит другому аккаунту" } }
             ?: error("Не удалось проверить контакт")
     }
-    fun setVkPhoto(target: PersonRecord, image: ByteArray, original: ByteArray) {
+    fun tgThumbnail(id: Long) = thumbnail(id)
+
+    fun setTelegramPhoto(target: PersonRecord, image: ByteArray?, original: ByteArray?) {
         val raw = ContentUris.withAppendedId(CC.RawContacts.CONTENT_URI, target.id)
         val version = cr.query(raw, arrayOf(CC.RawContacts.VERSION),null,null,null)?.use {
             if (it.moveToFirst()) it.getLong(0) else null
         } ?: error("Контакт недоступен")
-        val current = localContacts().singleOrNull { it.id == target.id }
+        val current = queryPeople(target.id).singleOrNull { it.id == target.id }
         if (current == null || current.contactId != target.contactId || current.name != target.name ||
             current.numbers != target.numbers || !current.photo.contentEquals(target.photo) ||
             current.readOnly || !(current.writableLocal || current.writeFlagKnown))
-            throw VkError("Контакт изменился или доступен только для чтения. Откройте список заново.")
+            throw TgError("Контакт изменился или доступен только для чтения. Откройте список заново.")
         val mime = CC.CommonDataKinds.Photo.CONTENT_ITEM_TYPE
         val where = "${CC.Data.RAW_CONTACT_ID}=? AND ${CC.Data.MIMETYPE}=?"
         val args = arrayOf(target.id.toString(),mime)
@@ -94,11 +97,16 @@ class PhoneData(private val context: Context) {
         require(count <= 1)
         val guard = ContentProviderOperation.newAssertQuery(raw)
             .withValue(CC.RawContacts.VERSION,version).withExpectedCount(1).build()
+        if (image==null) {
+            if (count==1) cr.applyBatch(CC.AUTHORITY,arrayListOf(guard,ContentProviderOperation.newDelete(CC.Data.CONTENT_URI).withSelection(where,args).withExpectedCount(1).build()))
+            CallPhotoStore.remove(context,target.id)
+            return
+        }
         val change = if (count == 0) ContentProviderOperation.newInsert(CC.Data.CONTENT_URI)
             .withValue(CC.Data.RAW_CONTACT_ID,target.id).withValue(CC.Data.MIMETYPE,mime)
         else ContentProviderOperation.newUpdate(CC.Data.CONTENT_URI).withSelection(where,args).withExpectedCount(1)
         cr.applyBatch(CC.AUTHORITY,arrayListOf(guard,change.withValue(CC.CommonDataKinds.Photo.PHOTO,image).build()))
-        runCatching { CallPhotoStore.write(context,target.id,image,original,thumbnail(target.id)) }
+        runCatching { CallPhotoStore.write(context,target.id,image,original ?: image,thumbnail(target.id)) }
     }
 
     fun save(id: Long?, name: String, numbers: List<String>, photo: ByteArray?, replacePhoto: Boolean, sourcePhoto: ByteArray? = null): Long {
