@@ -1,6 +1,7 @@
 package ru.zvonilka.prototype
 
 import android.os.Bundle
+import android.content.Intent
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,8 +32,7 @@ class VkPhotosActivity : ComponentActivity() {
     private var source by mutableStateOf<ByteArray?>(null)
     private var status by mutableStateOf("")
     private var busy by mutableStateOf(false)
-    private var signIn: (() -> Unit)? = null
-    internal val loginReady get() = signIn != null
+    private var attempted by mutableStateOf(false)
     private val file = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) perform {
             val rows = withContext(Dispatchers.IO) {
@@ -64,23 +64,54 @@ class VkPhotosActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        signIn = try {
-            setupVk(this) { token ->
-                if (token == null) status = "VK не выдал доступ. Проверьте вход и разрешение на список друзей."
-                else perform { showFriends(withContext(Dispatchers.IO) { VkApi.load(token) }) }
-            }
-        } catch (e: Exception) {
-            startupFailure(e)
-        } catch (e: LinkageError) {
-            startupFailure(e)
-        }
+        attempted = savedInstanceState?.getBoolean("attempted") ?: false
         setContent { PhoneTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
+        handleResult(intent)
     }
 
-    private fun startupFailure(error: Throwable): Nothing? {
-        CallDiagnostics.record(this, "vk_setup", error)
-        status = "Не удалось запустить VK. Код: " + error.javaClass.simpleName
-        return null
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("attempted",attempted)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleResult(intent)
+    }
+
+    private fun openVk(extra: Boolean) {
+        attempted = true
+        status = "Завершите вход в браузере. Если VK не вернул вас в приложение, повторите вход."
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW,VkBrowser.begin(extra)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: Exception) { status = "Не удалось открыть браузер." }
+    }
+
+    private fun handleResult(result: Intent) {
+        val outcome = result.getStringExtra("vk_result") ?: return
+        result.removeExtra("vk_result")
+        attempted = true
+        if (outcome != "ok") {
+            status = when(outcome) {
+                "access_denied" -> "Вход отменён или отклонён."
+                "invalid_scope" -> "VK ID отклонил запрошенные права. Попробуйте обычный вход."
+                "expired" -> "Время входа истекло."
+                "invalid_request" -> "VK ID отклонил запрос входа (invalid_request)."
+                else -> "VK ID не завершил вход. Повторите попытку."
+            }
+            return
+        }
+        val grant = VkBrowser.consume() ?: run { status = "Повторите вход в VK ID."; return }
+        perform {
+            status = "Проверяем ответ VK ID…"
+            val token = try { withContext(Dispatchers.IO) { VkBrowser.exchange(grant) } }
+                catch (_: java.io.IOException) { throw VkError("Нет ответа от VK ID при обмене кода.") }
+            status = "Вход выполнен. Загружаем друзей…"
+            val rows = try { withContext(Dispatchers.IO) { VkApi.load(token) } }
+                catch (e: VkError) { throw VkError("Вход выполнен. " + e.hint) }
+                catch (_: java.io.IOException) { throw VkError("Вход выполнен. Нет ответа от API друзей.") }
+            showFriends(rows)
+        }
     }
 
     @Composable private fun Screen() {
@@ -99,9 +130,11 @@ class VkPhotosActivity : ComponentActivity() {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (status.isNotEmpty()) Text(status,Modifier.padding(vertical=8.dp))
             if (friend == null) {
-                if (vkConfigured && loginReady) Button(enabled=!busy,onClick={ signIn?.invoke() }) { Text("Загрузить друзей из VK") }
-                else if (!vkConfigured) Text("Для входа нужен ID приложения VK. Можно открыть JSON с ответом friends.get.")
-                if (!vkConfigured || !loginReady) TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) {
+                Button(enabled=!busy,onClick={ openVk(false) }) { Text("Войти через VK ID и загрузить друзей") }
+                if (attempted && friends.isEmpty()) TextButton(enabled=!busy,onClick={ openVk(true) }) {
+                    Text("Запросить доступ к друзьям")
+                }
+                if (attempted && friends.isEmpty()) TextButton(enabled=!busy,onClick={file.launch(arrayOf("application/json","text/plain","application/octet-stream"))}) {
                     Text("Открыть список из JSON")
                 }
                 if (friends.isEmpty()) {
