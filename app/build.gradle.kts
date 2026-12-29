@@ -11,8 +11,8 @@ android {
         applicationId = "ru.zvonilka.prototype"
         minSdk = 29
         targetSdk = 35
-        versionCode = 52
-        versionName = "0.12.24"
+        versionCode = 53
+        versionName = "0.12.25"
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     buildTypes {

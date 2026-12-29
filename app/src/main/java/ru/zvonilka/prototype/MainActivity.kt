@@ -273,7 +273,7 @@ class MainActivity : ComponentActivity() {
                     if(selected!=null && !settings) TextButton(onClick={selected?.let(::editor)}){Text("Править")} else IconButton(onClick={settings=!settings}) { Icon(Icons.Outlined.Settings,"Настройки") }
                 }
             ) },
-            bottomBar={if(showGlassBar) ClassicTabBar()}
+            bottomBar={if(showGlassBar) FloatingTabBar()}
         ) { padding->
             Column(Modifier.padding(padding).fillMaxSize().layerBackdrop(glassBackdrop)) {
                 if(loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -348,16 +348,26 @@ class MainActivity : ComponentActivity() {
         error?.let { message->AlertDialog(onDismissRequest={error=null},title={Text("Звонилка")},text={Text(message)},confirmButton={TextButton(onClick={error=null}){Text("Понятно")}}) }
     }
 
-    @Composable private fun ClassicTabBar() {
-        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding()) {
-            HorizontalDivider(thickness=.5.dp,color=MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth().height(54.dp)) {
-                listOf(Icons.Default.Schedule,Icons.Default.AccountCircle,Icons.Default.Dialpad).forEachIndexed { i,icon ->
-                    val label=listOf("Недавние","Контакты","Клавиши")[i]
-                    val tint=if(tab==i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    Column(Modifier.weight(1f).fillMaxHeight().clickable { tab=i;if(i==0) MissedCalls.clear(this@MainActivity) },horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
-                        BadgedBox(badge={if(i==0 && missedCount>0) Badge {Text(if(missedCount>99)"99+" else missedCount.toString())}}) { Icon(icon,null,Modifier.size(25.dp),tint=tint) }
-                        Text(label,color=tint,fontSize=10.sp,lineHeight=14.sp,maxLines=1)
+    @Composable private fun FloatingTabBar() {
+        val colors = MaterialTheme.colorScheme
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp)) {
+            Surface(shape = CircleShape, color = colors.surface.copy(alpha = .96f),
+                border = BorderStroke(.5.dp, colors.outlineVariant.copy(alpha = .55f)), shadowElevation = 6.dp) {
+                Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 5.dp, vertical = 3.dp)) {
+                    listOf(Icons.Default.Schedule, Icons.Default.AccountCircle, Icons.Default.Dialpad).forEachIndexed { i, icon ->
+                        val label = listOf("Недавние", "Контакты", "Клавиши")[i]
+                        val tint = if (tab == i) colors.primary else colors.onSurfaceVariant
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
+                                .background(if (tab == i) colors.primary.copy(alpha = .10f) else Color.Transparent)
+                                .clickable { tab = i; if (i == 0) MissedCalls.clear(this@MainActivity) },
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                        ) {
+                            BadgedBox(badge = {
+                                if (i == 0 && missedCount > 0) Badge { Text(if (missedCount > 99) "99+" else missedCount.toString()) }
+                            }) { Icon(icon, null, Modifier.size(24.dp), tint = tint) }
+                            Text(label, color = tint, fontSize = 10.sp, lineHeight = 14.sp, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -387,92 +397,105 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun HistoryList(rows:List<HistoryRecord>,surname:Boolean) {
-        var expanded by remember { mutableStateOf<Long?>(null) }
+    @Composable private fun HistoryList(rows: List<HistoryRecord>, surname: Boolean) {
         var chosen by remember { mutableStateOf(emptySet<Long>()) }
         var editMode by remember { mutableStateOf(false) }
         var missedOnly by remember { mutableStateOf(false) }
+        var detailsId by remember { mutableStateOf<Long?>(null) }
         var contextCall by remember { mutableStateOf<HistoryRecord?>(null) }
-        val visible=if(missedOnly) rows.filter{it.type==CallLog.Calls.MISSED_TYPE} else rows
-        LaunchedEffect(rows) { chosen=chosen.intersect(rows.map{it.id}.toSet()) }
-        val zone=java.time.ZoneId.systemDefault()
-        val today=java.time.LocalDate.now(zone)
-        val dates=remember(visible,zone) { visible.map { java.time.Instant.ofEpochMilli(it.date).atZone(zone).toLocalDate() } }
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now(zone)
+        val groups = remember(rows, zone) {
+            groupRecentCalls(rows, zone) { CancelledCalls.contains(this@MainActivity, it.date, it.number) }
+        }
+        val visible = remember(groups, missedOnly, editMode) { groups.visibleRecents(missedOnly, editMode) }
+        val contacts = remember(people) {
+            buildMap<String, PersonRecord> {
+                for (person in people) for (number in person.numbers) {
+                    recentNumberKey(number)?.let { putIfAbsent(it, person) }
+                }
+            }
+        }
+        fun person(call: HistoryRecord) = recentNumberKey(call.number)?.let(contacts::get)
+        fun name(call: HistoryRecord, contact: PersonRecord?) =
+            contact?.let { ContactDirectory.label(it, surname).text }
+                ?: recentNumberKey(call.number)?.let { NumberTools.display(it) } ?: "Скрытый номер"
+
+        LaunchedEffect(visible) {
+            if (chosen.isNotEmpty()) chosen = chosen.intersect(visible.map { it.latest.id }.toSet())
+            if (detailsId != null && visible.none { it.latest.id == detailsId }) detailsId = null
+        }
+        BackHandler(editMode) { editMode = false; chosen = emptySet() }
         Column {
-            Row(Modifier.fillMaxWidth().padding(horizontal=5.dp),verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { if(editMode) TextButton(enabled=chosen.isNotEmpty() && !loading,onClick={confirmDelete(chosen.toSet())}){Text("Удалить",fontSize=13.sp)} else IconButton(onClick={settings=true}){Icon(Icons.Outlined.Settings,"Настройки",tint=MaterialTheme.colorScheme.primary)} }
-                Row(Modifier.clip(RoundedCornerShape(9.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(2.dp)) {
-                    listOf("Все","Пропущ.").forEachIndexed { index,label ->
-                        val active=missedOnly==(index==1)
-                        Surface(onClick={missedOnly=index==1},shape=RoundedCornerShape(7.dp),color=if(active) MaterialTheme.colorScheme.surface else Color.Transparent,shadowElevation=if(active) 1.dp else 0.dp) {
-                            Box(Modifier.width(68.dp).height(30.dp),contentAlignment=Alignment.Center){Text(label,fontSize=13.sp,fontWeight=FontWeight.Medium)}
+            Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    if (editMode) TextButton(enabled = chosen.isNotEmpty() && !loading,
+                        onClick = { confirmDelete(chosen) }) { Text("Удалить", fontSize = 13.sp) }
+                    else IconButton(onClick = { settings = true }) {
+                        Icon(Icons.Outlined.Settings, "Настройки", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Row(Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp)) {
+                    listOf("Все", "Пропущ.").forEachIndexed { index, label ->
+                        val active = missedOnly == (index == 1)
+                        Surface(onClick = {
+                            if (!active) { missedOnly = index == 1; chosen = emptySet() }
+                        }, shape = CircleShape, color = if (active) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (active) 2.dp else 0.dp) {
+                            Box(Modifier.width(72.dp).height(32.dp), contentAlignment = Alignment.Center) {
+                                Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
                         }
                     }
                 }
-                Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd){TextButton(onClick={editMode=!editMode;chosen=emptySet()}){Text(if(editMode) "Готово" else "Править",fontSize=13.sp)}}
-            }
-            Text("Недавние",Modifier.padding(start=16.dp,top=6.dp,bottom=8.dp),fontSize=34.sp,lineHeight=40.sp,letterSpacing=(-.8).sp,fontWeight=FontWeight.Bold)
-            if(editMode) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-                TextButton(onClick={chosen=visible.map{it.id}.toSet()}){Text("Выбрать все")}
-                Text("Выбрано: ${chosen.size}",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=5.dp,bottom=10.dp),verticalArrangement=Arrangement.spacedBy(0.dp)) {
-                if(visible.isEmpty()) item { EmptySection(if(missedOnly) "Нет пропущенных" else "Пока ни одного вызова","Здесь будет ваша история звонков") }
-                itemsIndexed(visible,key={_,h->h.id}) { index,h->
-                    val day=dates[index]
-        
-        
-                    Column {
-                    val p=people.firstOrNull { it.numbers.any { n->NumberTools.key(n)==NumberTools.key(h.number) } }
-                    val displayName=p?.let{ContactDirectory.label(it,surname).text}
-                    val color=historyColor(h.type)
-                    val cancelled=h.type==CallLog.Calls.OUTGOING_TYPE && h.seconds==0L && CancelledCalls.contains(this@MainActivity,h.date,h.number)
-                    val kind=if(cancelled) "Отменённый" else when(h.type) { CallLog.Calls.MISSED_TYPE->"Пропущенный";CallLog.Calls.OUTGOING_TYPE->"Исходящий";CallLog.Calls.REJECTED_TYPE->"Отклонённый";else->"Входящий" }
-                    fun selectRow() { chosen=if(h.id in chosen) chosen-h.id else chosen+h.id }
-                    SwipeCall(shape=RoundedCornerShape(0.dp),containerColor=MaterialTheme.colorScheme.background,enabled=!editMode,onCall={dial(h.number)},onTap={if(editMode) selectRow() else expanded=if(expanded==h.id) null else h.id},onLong={contextCall=h}) {
-                        Column(Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().then(if(editMode) Modifier.clickable {selectRow()} else Modifier).background(if(h.id in chosen) MaterialTheme.colorScheme.primaryContainer else Color.Transparent).padding(horizontal=4.dp,vertical=7.dp)) {
-                            Row(verticalAlignment=Alignment.CenterVertically) {
-                                if(editMode) IconButton(onClick={confirmDelete(setOf(h.id))}){Icon(Icons.Default.RemoveCircle,"Удалить вызов",tint=Red)}
-                                val neutral=MaterialTheme.colorScheme.onSurfaceVariant
-                                val arrowColor=if(cancelled) neutral else when(h.type) {
-                                    CallLog.Calls.OUTGOING_TYPE -> Color(0xFF219653)
-                                    CallLog.Calls.INCOMING_TYPE -> Color(0xFF2684EA)
-                                    CallLog.Calls.MISSED_TYPE -> Color(0xFFEA4545)
-                                    else -> neutral
-                                }
-                                Box(Modifier.size(24.dp)) {
-                                    Icon(Icons.Filled.Call,null,Modifier.size(18.dp).align(Alignment.BottomStart),tint=neutral)
-                                    Icon(when(h.type) {
-                                        CallLog.Calls.OUTGOING_TYPE -> Icons.Default.CallMade
-                                        CallLog.Calls.MISSED_TYPE -> Icons.Default.CallMissed
-                                        else -> Icons.Default.CallReceived
-                                    },null,Modifier.size(12.dp).align(Alignment.TopEnd),tint=arrowColor)
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(displayName ?: NumberTools.display(h.number).ifBlank { "Скрытый номер" },color=color,style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    Text(kind,fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1)
-                                }
-                                Text(if(day==today) SimpleDateFormat("HH:mm",Locale.getDefault()).format(h.date) else if(day==today.minusDays(1)) "Вчера" else day.format(java.time.format.DateTimeFormatter.ofPattern(if(day.isAfter(today.minusDays(7))) "EEEE" else "dd.MM.yy",Locale("ru"))),Modifier.padding(start=6.dp),fontSize=13.sp,fontWeight=FontWeight.Normal,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                if(!editMode) IconButton(onClick={expanded=if(expanded==h.id) null else h.id},modifier=Modifier.size(40.dp)){Icon(Icons.Outlined.Info,"Сведения о вызове",tint=MaterialTheme.colorScheme.primary.copy(alpha=.8f),modifier=Modifier.size(19.dp))}
-                            }
-                            if(expanded==h.id) {
-                                HorizontalDivider(Modifier.padding(vertical=8.dp),color=MaterialTheme.colorScheme.outlineVariant)
-                                Text("$kind · ${NumberTools.duration(h.seconds)} · "+SimpleDateFormat("dd.MM.yyyy HH:mm:ss",Locale.getDefault()).format(h.date),style=MaterialTheme.typography.bodySmall)
-                                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                    TextButton(onClick={dial(h.number)}) { Text("Позвонить") }
-                                    TextButton(onClick={copy(h.number)}){Text("Копировать")}
-                                    if(p!=null)TextButton(onClick={selected=p}){Text("Контакт")}
-                                }
-                                TextButton(enabled=!loading,onClick={confirmDelete(setOf(h.id))}) { Icon(Icons.Default.Delete,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.error);Spacer(Modifier.width(6.dp));Text("Удалить вызов",color=MaterialTheme.colorScheme.error) }
-                            }
-                        }
-                        HorizontalDivider(Modifier.padding(start=if(editMode)52.dp else 4.dp),thickness=.5.dp,color=MaterialTheme.colorScheme.outlineVariant)
-                        }
-                    }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    TextButton(onClick = { editMode = !editMode; chosen = emptySet() },
+                        contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        Text(if (editMode) "Готово" else "Править", fontSize = 13.sp, maxLines = 1)
                     }
                 }
+            }
+            Text("Недавние", Modifier.padding(start = 16.dp, top = 6.dp, bottom = 8.dp),
+                fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-.8).sp, fontWeight = FontWeight.Bold)
+            if (editMode) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { chosen = visible.map { it.latest.id }.toSet() }) { Text("Выбрать все") }
+                Text("Выбрано: ${chosen.size}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 12.dp, bottom = 10.dp)) {
+                if (visible.isEmpty()) item {
+                    EmptySection(if (missedOnly) "Нет пропущенных" else "Пока ни одного вызова", "Здесь будет ваша история звонков")
+                }
+                itemsIndexed(visible, key = { _, group -> group.latest.id }) { index, group ->
+                    val call = group.latest
+                    if (index == 0 || visible[index - 1].day != group.day) {
+                        Text(group.day.recentHeading(today), Modifier.padding(top = 8.dp, bottom = 4.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    RecentCallRow(
+                        group = group, name = name(call, person(call)), zone = zone,
+                        editing = editMode, chosen = call.id in chosen,
+                        select = { chosen = if (call.id in chosen) chosen - call.id else chosen + call.id },
+                        onCall = { if (recentNumberKey(call.number) != null) dial(call.number) },
+                        onInfo = { detailsId = call.id },
+                        onLong = { if (group.count > 1) detailsId = call.id else contextCall = call },
+                        deleteSingle = { confirmDelete(setOf(call.id)) }
+                    )
+                }
+            }
+        }
+        detailsId?.let { id ->
+            visible.firstOrNull { it.latest.id == id }?.let { group ->
+                val call = group.latest
+                val contact = person(call)
+                RecentDetails(
+                    group = group, name = name(call, contact), zone = zone, loading = loading,
+                    onDismiss = { detailsId = null },
+                    onCall = { detailsId = null; dial(call.number) },
+                    onCopy = { copy(call.number) },
+                    onContact = if (contact == null) null else ({ detailsId = null; selected = contact }),
+                    onDelete = { target -> detailsId = null; confirmDelete(setOf(target)) }
+                )
             }
         }
         contextCall?.let { h ->
