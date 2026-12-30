@@ -29,6 +29,8 @@ jobs:
           fi
       - name: Unit tests and Android package
         run: bash build.sh
+      - name: Android emulator without SMS permission
+        run: bash tests/emulator.sh
       - uses: actions/upload-artifact@v4
         if: hashFiles('out/Sapphire-SMS-1.0.apk') != ''
         with:
