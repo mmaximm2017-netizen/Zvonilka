@@ -130,7 +130,7 @@ final class SimPicker {
         if(chosen>=0 && explicit){
             if(!Sims.permitted(context)){request.run();return false;}
             Sims.Line found=Sims.find(Sims.active(context),chosen);
-            if(found==null){u.toast("Выбранная SIM недоступна. Проверьте подключение.");refresh(false);return false;}
+            if(found==null){u.toast("Выбранная SIM недоступна. Проверьте подключение.");refresh(false);changed.run();return false;}
             t.sim=found.id;t.simLabel=found.label();t.explicitSim=true;
             return true;
         }
@@ -138,13 +138,13 @@ final class SimPicker {
         if(!list.isEmpty()){
             Sims.Line current=Sims.find(list,chosen);
             if(chosen<0 && list.size()==1)current=list.get(0);
-            if(current==null){u.toast("Выберите SIM для отправки");refresh(false);return false;}
+            if(current==null){u.toast("Выберите SIM для отправки");refresh(false);changed.run();return false;}
             t.sim=current.id;t.simLabel=current.label();t.explicitSim=true;
             return true;
         }
         if(Sims.permitted(context)){
             u.toast("Активных SIM нет. Проверьте подключение или выберите напоминание.");
-            refresh(false);return false;
+            refresh(false);changed.run();return false;
         }
         int primary;
         try{ primary=SmsTransport.selectedSim(); }

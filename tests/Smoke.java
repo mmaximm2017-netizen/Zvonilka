@@ -167,6 +167,22 @@ public final class Smoke extends Instrumentation {
         check(rotated.summary().equals("Проверьте SIM"),"replacement card not silently selected");
         check(!SmsTransport.permitted(ctx),"no real message sent");
     }
+    private void checkFooter(Activity form) {
+        View decor=form.getWindow().getDecorView();
+        View option=find(decor,"Автоматически");
+        View summary=find(decor,"SIM 2 · МТС");
+        View submit=find(decor,"Запланировать SMS");
+        check(option!=null && summary!=null && submit!=null,"form controls present");
+        int[] loc=new int[2];
+        option.getLocationInWindow(loc);
+        int rowEnd=loc[1]+option.getHeight();
+        summary.getLocationInWindow(loc);
+        float density=form.getResources().getDisplayMetrics().density;
+        check(loc[1]-rowEnd>=density*6,"selected SIM summary clear of options");
+        int summaryEnd=loc[1]+summary.getHeight();
+        submit.getLocationInWindow(loc);
+        check(loc[1]-summaryEnd>=density*6,"footer clear of submit button");
+    }
     private void data() {
         check(!SmsTransport.permitted(ctx),"SMS permission must remain denied");
         check(Planner.exact(ctx),"Alarm access");
@@ -308,6 +324,7 @@ public final class Smoke extends Instrumentation {
                 main(()->{
                     View save=find(small.getWindow().getDecorView(),"Запланировать SMS");
                     check(save!=null && save.isShown() && save.getWidth()>0,"compact layout");
+                    checkFooter(small);
                     render(small,"compact");
                     small.finish();
                 });
@@ -351,6 +368,7 @@ public final class Smoke extends Instrumentation {
             waitForIdleSync();
             SystemClock.sleep(250);
             main(()->{
+                checkFooter(form);
                 render(form,"composer");
                 check(find(form.getWindow().getDecorView(),"Новое SMS")!=null,"compose UI");
                 View save=find(form.getWindow().getDecorView(),"Запланировать SMS");

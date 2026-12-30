@@ -72,9 +72,10 @@ public final class ComposeActivity extends Activity {
         originalMask=b==null?mask:b.getInt("om");
         originalMode=b==null?manual:b.getBoolean("oo");
 
+        boolean compact=getResources().getConfiguration().screenHeightDp<720;
         LinearLayout root=u.col();
         LinearLayout bar=u.row();
-        u.pad(bar,16,6);
+        u.pad(bar,16,compact?4:6);
         bar.addView(u.circle("back","Назад",v->leave()),u.size(46,46));
         bar.addView(u.label(edit==0?"Новое SMS":"Изменить SMS",21,u.ink,true),u.flex());
         bar.addView(u.hgap(46));
@@ -88,7 +89,7 @@ public final class ComposeActivity extends Activity {
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
 
         LinearLayout card=u.panel();
-        u.pad(card,16,9);
+        u.pad(card,16,compact?6:9);
         LinearLayout who=u.row();
         who.addView(u.text("Кому",15,u.muted,true));
         who.addView(u.hgap(12));
@@ -110,13 +111,13 @@ public final class ComposeActivity extends Activity {
         card.addView(person,u.fill());
         phone.addTextChangedListener(watch(()->{name=""; showName();}));
         showName();
-        card.addView(u.gap(7));
+        card.addView(u.gap(compact?4:7));
         card.addView(u.divider());
         card.addView(u.gap(4));
         body=u.field("Текст сообщения");
         body.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         body.setGravity(Gravity.TOP|Gravity.START);
-        body.setMinLines(3);
+        body.setMinLines(compact?2:3);
         body.setContentDescription("Текст SMS");
         body.setFilters(new InputFilter[]{limit(LIMIT,"Максимум 1000 знаков. Сократите текст.")});
         body.setText(message);
@@ -127,12 +128,12 @@ public final class ComposeActivity extends Activity {
         card.addView(count,u.fill());
         counter();
         content.addView(card,u.fill());
-        simGap=u.gap(12);
+        simGap=u.gap(compact?9:12);
         content.addView(simGap);
         picker=new SimPicker(u,source,b,this::askPhone,this::updateSummary);
         content.addView(picker.box,u.fill());
 
-        content.addView(u.gap(12));
+        content.addView(u.gap(compact?9:12));
         LinearLayout schedule=u.panel();
         u.pad(schedule,13,9);
         LinearLayout datetime=u.row();

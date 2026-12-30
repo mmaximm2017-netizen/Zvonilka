@@ -221,6 +221,11 @@ final class Ui {
     void toast(String s){ Toast.makeText(a,s,Toast.LENGTH_LONG).show(); }
     @SuppressWarnings("deprecation") void root(View v){
         Window w=a.getWindow();
+        // Keep the scrolling list inside its viewport, clear of the fixed header and footer.
+        if (v instanceof ViewGroup) {
+            ((ViewGroup)v).setClipChildren(true);
+            ((ViewGroup)v).setClipToPadding(true);
+        }
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         FrameLayout host=new FrameLayout(a);
         host.setBackgroundColor(bg);
