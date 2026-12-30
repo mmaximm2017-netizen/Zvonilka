@@ -1,8 +1,9 @@
+out/
 .gradle/
-.kotlin/
-**/build/
+build/
+app/build/
 local.properties
-.idea/
-*.iml
 *.jks
 *.keystore
+*.p12
+.idea/

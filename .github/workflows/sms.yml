@@ -1,0 +1,63 @@
+name: SMS Scheduler Android
+on:
+  push:
+    branches: [sms-scheduler]
+    paths-ignore:
+      - 'download/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/sms-scheduler'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check Android SDK
+        run: |
+          ls "$ANDROID_HOME/build-tools"
+          ls "$ANDROID_HOME/platforms"
+          if ! test -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! test -f "$ANDROID_HOME/build-tools/36.0.0/aapt2"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
+      - name: Unit tests and Android package
+        run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('out/Sapphire-SMS-1.0.apk') != ''
+        with:
+          name: Sapphire-SMS-1.0
+          path: |
+            out/Sapphire-SMS-1.0.apk
+            out/SHA256SUMS
+          if-no-files-found: error
+  deliver:
+    if: github.ref == 'refs/heads/sms-scheduler' && github.event_name == 'push' && contains(github.event.head_commit.message, '[deliver]')
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: sms-scheduler
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sapphire-SMS-1.0
+          path: download
+      - name: Save verified APK to this branch only
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          (cd download && sha256sum --check SHA256SUMS)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f -- download/Sapphire-SMS-1.0.apk download/SHA256SUMS
+          git commit -m "Save signed SMS APK and checksum [skip ci]"
+          git push origin HEAD:refs/heads/sms-scheduler
