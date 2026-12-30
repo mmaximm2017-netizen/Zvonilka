@@ -32,34 +32,19 @@ jobs:
       - name: Android emulator without SMS permission
         run: bash tests/emulator.sh
       - uses: actions/upload-artifact@v6
-        if: hashFiles('out/Sapphire-SMS-1.0.apk') != ''
+        if: hashFiles('out/Sapphire-SMS-1.1.apk') != ''
         with:
-          name: Sapphire-SMS-1.0
+          name: Sapphire-SMS-1.1
           path: |
-            out/Sapphire-SMS-1.0.apk
+            out/Sapphire-SMS-1.1.apk
             out/SHA256SUMS
           if-no-files-found: error
-  deliver:
-    if: github.ref == 'refs/heads/sms-scheduler' && github.event_name == 'push' && contains(github.event.head_commit.message, '[deliver]')
-    needs: verify
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
+      - uses: actions/upload-artifact@v6
         with:
-          ref: sms-scheduler
-      - uses: actions/download-artifact@v7
-        with:
-          name: Sapphire-SMS-1.0
-          path: download
-      - name: Save verified APK to this branch only
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          (cd download && sha256sum --check SHA256SUMS)
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f -- download/Sapphire-SMS-1.0.apk download/SHA256SUMS
-          git commit -m "Save signed SMS APK and checksum [skip ci]"
-          git push origin HEAD:refs/heads/sms-scheduler
+          name: SMS-signing-input
+          retention-days: 2
+          path: |
+            out/Sapphire-SMS-unsigned.apk
+            out/apksigner.jar
+            out/input-checksums.txt
+          if-no-files-found: error

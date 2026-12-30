@@ -2,6 +2,7 @@ package ru.sapphire.sms;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.database.sqlite.SQLiteDatabase;
 import android.os.*;
 import android.view.*;
@@ -41,8 +42,130 @@ public final class Smoke extends Instrumentation {
     private static Item test(String text,int mask,LocalDateTime at) {
         Item t=new Item();
         t.phone="+12025550123"; t.name="Пример"; t.body=text; t.mask=mask;
-        t.due=at; t.sim=-1;
+        t.due=at; t.sim=-1; t.simLabel=""; t.explicitSim=false;
         return t;
+    }
+    private static void choose(Item t,Sims.Line line) {
+        t.sim=line.id;
+        t.simLabel=line.label();
+        t.explicitSim=true;
+    }
+    private void selected(Item t,Sims.Line line,String what) {
+        check(t!=null && !t.manual() && t.explicitSim && t.sim==line.id
+                && line.label().equals(t.simLabel),what);
+    }
+    private void rejected(Context context,Item t,String what) {
+        check(!Sims.valid(context,t),what+" (validation)");
+        boolean blocked=false;
+        try { Sims.require(context,t); }
+        catch(IllegalStateException|SecurityException expected) { blocked=true; }
+        check(blocked,what+" (send guard)");
+    }
+    private void upgrade(Store store) {
+        // Isolated v1 fixtures, never modify the application's schema.
+        try(SQLiteDatabase old=SQLiteDatabase.create(null)) {
+            String[] tables={"queue","history"};
+            for(String table:tables) {
+                old.execSQL("CREATE TABLE "+table+"(sim INTEGER NOT NULL)");
+                old.execSQL("INSERT INTO "+table+"(sim) VALUES(123451),(-1)");
+            }
+            store.onUpgrade(old,1,2);
+            for(String table:tables) {
+                try(android.database.Cursor c=old.rawQuery(
+                        "SELECT sim FROM "+table+" WHERE sim_label='' AND explicit_sim=0 ORDER BY sim",null)) {
+                    check(c.getCount()==2 && c.moveToFirst() && c.getInt(0)==-1 && c.moveToNext()
+                            && c.getInt(0)==123451,"v1 "+table+" retains manual and default SIM");
+                }
+            }
+        }
+    }
+    private void simData(Store store,LocalDateTime future) {
+        // IDs deliberately differ from slot indices.
+        Sims.Line first=new Sims.Line(123451,0,"Личная");
+        Sims.Line second=new Sims.Line(123452,1,"Рабочая");
+        Sims.Line replacement=new Sims.Line(123453,second.slot,second.name);
+        check(Sims.find(Collections.singletonList(replacement),second.id)==null,
+                "same slot and carrier must not select a replacement SIM");
+        check(Sims.find(Collections.emptyList(),second.id)==null,"no active SIM");
+
+        Item t=test("Проверка SIM",127,future);
+        choose(t,first);
+        store.save(ctx,t);
+        Item original=store.list(false).get(0);
+        selected(original,first,"queue restores SIM 1");
+        Item edit=store.find(original.id,false);
+        choose(edit,second);
+        store.save(ctx,edit);
+        Item current=store.find(original.id,false);
+        selected(current,second,"edit restores SIM 2");
+        check(!original.version.equals(current.version),"SIM change invalidates old version");
+        ZoneId zone=ZoneId.systemDefault();
+        long due=Rules.millis(future,zone);
+        Rules.Step step=Rules.due(future,127,due,zone);
+        check(store.claim(original,step,due)==null,"old SIM selection cannot be claimed");
+
+        check(ctx.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE)
+                ==PackageManager.PERMISSION_DENIED,"READ_PHONE_STATE must remain denied");
+        check(Sims.active(ctx).isEmpty(),"no subscriptions exposed without permission");
+        rejected(ctx,current,"explicit SIM without phone access");
+        // Only the validator sees this fake permission. No real service or SMS access.
+        Context offline=new ContextWrapper(ctx) {
+            @Override public int checkSelfPermission(String permission) {
+                return android.Manifest.permission.READ_PHONE_STATE.equals(permission)
+                        ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED;
+            }
+            @Override public Object getSystemService(String name) { return null; }
+        };
+        check(Sims.permitted(offline) && Sims.active(offline).isEmpty(),"offline subscription service");
+        rejected(offline,current,"unavailable explicit SIM");
+        selected(current,second,"failed validation never switches SIM");
+        Item formerDefault=test("Прежняя SIM",0,future);
+        formerDefault.sim=first.id;
+        rejected(ctx,formerDefault,"changed default SIM");
+
+        // Simulate the deadline in the database only, without invoking the transport.
+        Item attempt=store.claim(current,step,due);
+        selected(attempt,second,"claim carries selected SIM");
+        check("pending".equals(attempt.state),"explicit SIM is automatic");
+        Item repeat=store.find(current.id,false);
+        selected(repeat,second,"next occurrence keeps SIM");
+        check(repeat.due.equals(future.plusDays(1)),"repeat advanced");
+        choose(repeat,first);
+        store.save(ctx,repeat);
+        selected(store.find(attempt.id,true),second,"later edit preserves history SIM");
+        check(store.part(attempt.id,attempt.version,0,1,"Нет сети"),"synthetic error callback");
+        selected(store.find(attempt.id,true),second,"callback preserves history SIM");
+        Item reminder=store.find(current.id,false);
+        reminder.sim=-1; reminder.simLabel=""; reminder.explicitSim=false;
+        store.save(ctx,reminder);
+        Item manual=store.find(current.id,false);
+        check(manual.manual() && !manual.explicitSim && "".equals(manual.simLabel) && Sims.valid(ctx,manual),
+                "manual reminder drops previous SIM");
+        check(store.remove(manual,false),"remove test reminder");
+        store.clearHistory();
+        Planner.arm(ctx);
+        check(store.list(false).isEmpty() && store.list(true).isEmpty(),"SIM fixtures removed");
+    }
+    private void pickSim(ComposeActivity a) {
+        List<Sims.Line> lines=Arrays.asList(new Sims.Line(642,0,"МегаФон"),new Sims.Line(819,1,"МТС"));
+        SimPicker p=a.picker;
+        p.render(lines,true);
+        check(p.summary().equals("Выберите SIM"),"no hidden choice with two SIMs");
+        View first=p.box.findViewWithTag(642);
+        check(first!=null && first.performClick(),"tap SIM 1");
+        check(p.summary().equals("SIM 1 · МегаФон"),"selected first");
+        View second=p.box.findViewWithTag(819);
+        check(second!=null && second.performClick(),"tap SIM 2");
+        check(p.summary().equals("SIM 2 · МТС"),"selected second");
+        Bundle restore=new Bundle();
+        p.save(restore);
+        check(restore.getInt("sim")==819 && restore.getBoolean("explicit"),"selection survives rotation");
+        SimPicker rotated=new SimPicker(new Ui(a),null,restore,()->{},()->{});
+        rotated.render(Arrays.asList(lines.get(1),lines.get(0)),true);
+        check(rotated.summary().equals(p.summary()),"list order cannot change selected SIM");
+        rotated.render(Collections.singletonList(new Sims.Line(1000,1,"МТС")),true);
+        check(rotated.summary().equals("Проверьте SIM"),"replacement card not silently selected");
+        check(!SmsTransport.permitted(ctx),"no real message sent");
     }
     private void data() {
         check(!SmsTransport.permitted(ctx),"SMS permission must remain denied");
@@ -51,6 +174,8 @@ public final class Smoke extends Instrumentation {
         SQLiteDatabase db=store.getWritableDatabase();
         check(store.list(false).isEmpty(),"empty");
         LocalDateTime future=LocalDateTime.now().withSecond(0).withNano(0).plusHours(1);
+        upgrade(store);
+        simData(store,future);
         store.save(ctx,test("Первое",0,future));
         store.save(ctx,test("Второе",0,future));
         check(store.list(false).size()==2,"distinct same-time schedules");
@@ -75,6 +200,9 @@ public final class Smoke extends Instrumentation {
         check(store.list(false).get(0).due.equals(past.plusDays(1)),"next cycle");
         check(store.list(true).size()==2,"duplicate tick ignored");
         check("manual".equals(store.list(true).get(0).state),"manual notification");
+        Item reminder=store.list(true).get(0);
+        check(reminder.manual() && !reminder.explicitSim && "".equals(reminder.simLabel),
+                "manual history has no SIM binding");
         check("missed".equals(store.list(true).get(1).state),"expired skipped");
         store.remove(store.list(false).get(0),false);
         for(int mode=0;mode<2;mode++){
@@ -174,6 +302,9 @@ public final class Smoke extends Instrumentation {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 waitForIdleSync();
                 SystemClock.sleep(300);
+                main(()->pickSim((ComposeActivity)small));
+                waitForIdleSync();
+                SystemClock.sleep(200);
                 main(()->{
                     View save=find(small.getWindow().getDecorView(),"Запланировать SMS");
                     check(save!=null && save.isShown() && save.getWidth()>0,"compact layout");
@@ -188,21 +319,37 @@ public final class Smoke extends Instrumentation {
             main(()->{
                 check(find(a.getWindow().getDecorView(),"Создать SMS")!=null,"empty UI");
                 data();
-                Store.get(ctx).save(ctx,test("Встречаемся у входа в 19:00. До встречи!",31,
-                        Rules.first(LocalDateTime.now().plusDays(1).withHour(18).withMinute(30),31)));
+                LocalDateTime at=Rules.first(LocalDateTime.now().plusDays(1).withHour(18).withMinute(30),31);
+                Item meeting=test("Встречаемся у входа в 19:00. До встречи!",31,at);
+                meeting.name="Анна";
+                Item home=test("Я дома, всё хорошо. Позвоню утром!",0,at.plusHours(2));
+                home.name="Мама";
+                Store.get(ctx).save(ctx,meeting);
+                Store.get(ctx).save(ctx,home);
                 MainActivity.changed();
                 check(find(a.getWindow().getDecorView(),"Встречаемся")!=null,"list UI");
                 check(find(a.getWindow().getDecorView(),"По будням")!=null,"recurring description");
+                check(find(a.getWindow().getDecorView(),"Я дома")!=null,"second reminder UI");
             });
             waitForIdleSync();
+            SystemClock.sleep(300);
+            main(()->{
+                render(a,"queue");
+                Store store=Store.get(ctx);
+                Item extra=store.list(false).get(1);
+                check(extra.manual() && extra.mask==0 && store.remove(extra,false),"remove second reminder");
+                Planner.arm(ctx);
+                MainActivity.changed();
+            });
             callbacks();
             waitForIdleSync();
-            SystemClock.sleep(300);
-            main(()->render(a,"queue"));
             Activity form=startActivitySync(new Intent(ctx,ComposeActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             waitForIdleSync();
             SystemClock.sleep(350);
+            main(()->{render(form,"locked");pickSim((ComposeActivity)form);});
+            waitForIdleSync();
+            SystemClock.sleep(250);
             main(()->{
                 render(form,"composer");
                 check(find(form.getWindow().getDecorView(),"Новое SMS")!=null,"compose UI");

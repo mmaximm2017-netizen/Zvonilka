@@ -13,14 +13,16 @@ final class Store extends SQLiteOpenHelper {
         if (instance==null) instance=new Store(c.getApplicationContext());
         return instance;
     }
-    private Store(Context c) { super(c,"schedule.db",null,1); }
+    private static final String SIM_LABEL="sim_label TEXT NOT NULL DEFAULT ''";
+    private static final String EXPLICIT_SIM="explicit_sim INTEGER NOT NULL DEFAULT 0";
+    private Store(Context c) { super(c,"schedule.db",null,2); }
     @Override public void onConfigure(SQLiteDatabase db) {
         db.setForeignKeyConstraintsEnabled(true);
     }
     @Override public void onCreate(SQLiteDatabase db) {
         String common="id INTEGER PRIMARY KEY AUTOINCREMENT,phone TEXT NOT NULL,name TEXT NOT NULL,"
                 +"body TEXT NOT NULL,due TEXT NOT NULL,mask INTEGER NOT NULL,sim INTEGER NOT NULL,"
-                +"version TEXT UNIQUE NOT NULL";
+                +"version TEXT UNIQUE NOT NULL,"+SIM_LABEL+","+EXPLICIT_SIM;
         db.execSQL("CREATE TABLE queue("+common+")");
         db.execSQL("CREATE INDEX next_due ON queue(due)");
         db.execSQL("CREATE TABLE history("+common+",state TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',"
@@ -29,7 +31,13 @@ final class Store extends SQLiteOpenHelper {
                 +"part INTEGER NOT NULL,ok INTEGER NOT NULL,PRIMARY KEY(hid,part))");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int before,int after) {
-        throw new IllegalStateException("Нет миграции с версии "+before);
+        if (before!=1 || after!=2)
+            throw new IllegalStateException("Нет миграции с версии "+before);
+        // Existing rows retain the exact default subscription captured when scheduled.
+        for (String table : new String[]{"queue","history"}) {
+            db.execSQL("ALTER TABLE "+table+" ADD COLUMN "+SIM_LABEL);
+            db.execSQL("ALTER TABLE "+table+" ADD COLUMN "+EXPLICIT_SIM);
+        }
     }
 
     private static String[] args(long id) { return new String[]{Long.toString(id)}; }

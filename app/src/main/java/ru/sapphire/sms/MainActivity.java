@@ -37,16 +37,15 @@ public final class MainActivity extends Activity {
         if(b==null) showId=getIntent().getLongExtra("show",0);
         LinearLayout root=u.col();
         LinearLayout title=u.row();
-        u.pad(title,18,8);
-        title.addView(u.text("SMS по времени",27,u.ink,true),u.flex());
-        TextView help=u.button("?",false,v->help());
-        help.setContentDescription("Настройки и справка");
-        title.addView(help,new LinearLayout.LayoutParams(u.dp(48),-2));
+        u.pad(title,18,10);
+        TextView heading=u.text("SMS по времени",27,u.ink,true);
+        title.addView(heading,u.flex());
+        title.addView(u.circle("settings","Настройки и справка",v->help()),u.size(48,48));
         root.addView(title,u.fill());
 
         LinearLayout tabs=u.row();
-        tabs.setBackground(u.round(u.dark?0xFF282E37:0xFFE2E7EF,16));
-        u.pad(tabs,3,3);
+        u.frost(tabs,28,true);
+        u.pad(tabs,4,4);
         scheduleTab=u.button("В планах",false,v->tab(false));
         historyTab=u.button("История",false,v->tab(true));
         tabs.addView(scheduleTab,u.flex());
@@ -58,11 +57,13 @@ public final class MainActivity extends Activity {
         scroll.setFillViewport(true);
         rows=u.col();
         u.pad(rows,16,16);
+        u.scrollGlass(scroll,rows);
         scroll.addView(rows,new ScrollView.LayoutParams(-1,-2));
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=u.col();
-        u.pad(bottom,16,10);
-        add=u.button("＋  Создать SMS",true,v->compose(0,false));
+        u.pad(bottom,18,12);
+        add=u.button("Создать SMS",true,v->compose(0,false));
+        u.buttonArt(add,"plus");
         clear=u.action("Очистить историю",v->clearHistory());
         bottom.addView(add,u.fill());
         bottom.addView(clear,u.fill());
@@ -101,9 +102,16 @@ public final class MainActivity extends Activity {
         scroll.scrollTo(0,0);
     }
     private void activeTab(TextView t,boolean selected) {
-        t.setBackground(u.ripple(selected?u.card:0,13));
+        t.setBackground(selected? u.press(u.gradient(u.dark?0xbb4164a1:0xfeffffff,
+                u.dark?0xb92f4676:0xd9f4faff,23,u.dark?0x7ea7d7ff:0xfaffffff),23):u.ripple(0,23));
         t.setSelected(selected);
-        t.setTextColor(selected?u.ink:u.muted);
+        int color=selected?u.accent:u.muted;
+        t.setTextColor(color);
+        t.setTextSize(15);
+        u.icon(t,t==historyTab?"history":"clock",color,19);
+        t.setMinHeight(u.dp(44));
+        t.setMinimumHeight(u.dp(44));
+        u.pad(t,getResources().getConfiguration().screenWidthDp>=360?16:9,7);
     }
     private void warning(String s,View.OnClickListener action) {
         TextView warn=u.button(s,false,action);
@@ -119,39 +127,43 @@ public final class MainActivity extends Activity {
         activeTab(scheduleTab,!history);
         activeTab(historyTab,history);
         List<Item> data=store.list(history);
-        add.setVisibility(!history && !data.isEmpty()?View.VISIBLE:View.GONE);
+        add.setVisibility(history?View.GONE:View.VISIBLE);
         clear.setVisibility(history && !data.isEmpty()?View.VISIBLE:View.GONE);
         rows.setGravity(data.isEmpty()?Gravity.CENTER:Gravity.TOP);
         if(data.isEmpty()) {
-            rows.addView(u.empty(history,v->compose(0,false)),u.fill());
+            rows.addView(u.empty(history),u.fill());
             return;
         }
         if(!history) {
-            boolean manual=false,auto=false,simChanged=false;
-            int sim=-1;
-            try { sim=SmsTransport.selectedSim(); } catch(RuntimeException ignored) { }
+            boolean manual=false,auto=false,needsPhone=false;
             for(Item t:data) {
                 manual|=t.manual();
                 auto|=!t.manual();
-                simChanged|=!t.manual() && t.sim!=sim;
+                needsPhone|=t.explicitSim;
             }
             if(!Planner.exact(this)) warning("Расписание приостановлено. Разрешить точные напоминания",
                     v->u.settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM));
             if(auto && !SmsTransport.permitted(this)) warning("Нет разрешения SMS. Открыть настройки",
                     v->u.settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS));
-            if(simChanged) warning("Проверьте основную SIM для SMS и сохраните расписание заново",v->help());
+            if(needsPhone && !Sims.permitted(this)) warning("Вернуть доступ к выбранным SIM",
+                    v->u.settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS));
             if(manual && !Planner.notifications(this)) warning("Включите уведомления для напоминаний",
                     v->notifications());
         }
+        List<Sims.Line> active=history?java.util.Collections.emptyList():Sims.active(this);
+        int primary=-1;
+        if(!history)try { primary=SmsTransport.selectedSim(); } catch(RuntimeException ignored) {}
         LocalDate prev=null;
         for(Item t:data) {
-            if(!history && !t.due.toLocalDate().equals(prev)) {
+            if(!t.due.toLocalDate().equals(prev)) {
                 prev=t.due.toLocalDate();
-                TextView date=u.text(Ui.date(prev),16,u.muted,true);
+                TextView date=u.text(Ui.date(prev),18,u.ink,true);
                 u.pad(date,4,8);
                 rows.addView(date,u.fill());
             }
-            rows.addView(card(t),u.fill());
+            boolean missing=!history && !t.manual() && (t.explicitSim
+                    ? Sims.find(active,t.sim)==null : t.sim!=primary);
+            rows.addView(card(t,missing),u.fill());
             rows.addView(u.gap(12));
         }
         rows.postDelayed(refresh,60_000L);
@@ -168,34 +180,75 @@ public final class MainActivity extends Activity {
             default: return "Отправка не подтверждена";
         }
     }
-    private LinearLayout card(Item t) {
+    private static String sender(Item t) {
+        return t.manual()?"Напоминание":t.simLabel.isEmpty()?"Основная SIM":t.simLabel;
+    }
+    private LinearLayout card(Item t,boolean missing) {
         LinearLayout l=u.panel();
-        l.setBackground(u.ripple(u.card,20));
+        l.setForeground(u.ripple(0,25));
         LinearLayout top=u.row();
-        TextView title=u.text(t.title(),18,u.ink,true);
-        title.setMaxLines(2);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        top.addView(title,u.flex());
-        top.addView(u.hgap(8));
-        top.addView(u.text(t.due.format(Ui.CLOCK),20,history?u.muted:u.accent,true));
+        String initials="";
+        for(String word:t.name.trim().split("\\s+")){
+            if(word.isEmpty()) continue;
+            initials+=word.substring(0,word.offsetByCodePoints(0,1));
+            if(initials.codePointCount(0,initials.length())==2) break;
+        }
+        TextView avatar=u.label(initials.toUpperCase(Ui.RU),16,0xffffffff,true);
+        int[] starts={0xff258bff,0xff796bff,0xff00b7bf,0xffb05feb};
+        int[] ends={0xff2951d4,0xff5842cf,0xff00858b,0xff883dd1};
+        int idx=t.title().hashCode() & 3;
+        avatar.setBackground(u.gradient(starts[idx],ends[idx],24,0x88ffffff));
+        if(t.name.isEmpty()){
+            avatar.setCompoundDrawables(u.glyph("person",0xffffffff,22),null,null,null);
+            u.pad(avatar,10,0);
+        }
+        top.addView(avatar,u.size(42,42));
+        top.addView(u.hgap(11));
+        LinearLayout names=u.col();
+        TextView title=u.text(t.title(),17,u.ink,true);
+        title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
+        names.addView(title,u.fill());
+        if(!t.name.isEmpty()){
+            names.addView(u.gap(2));
+            TextView phone=u.text(t.phone,13,u.muted,false);
+            phone.setSingleLine(true);phone.setEllipsize(TextUtils.TruncateAt.END);
+            names.addView(phone,u.fill());
+        }
+        top.addView(names,u.flex());
+        top.addView(u.hgap(5));
+        top.addView(u.text(t.due.format(Ui.CLOCK),21,history?u.muted:u.ink,true));
         l.addView(top,u.fill());
-        l.addView(u.gap(8));
+        l.addView(u.gap(11));
         TextView body=u.text(t.body,16,u.ink,false);
         body.setMaxLines(3);
         body.setEllipsize(TextUtils.TruncateAt.END);
         l.addView(body,u.fill());
         l.addView(u.gap(12));
-        String foot;
+        l.addView(u.divider());
+        l.addView(u.gap(10));
+        LinearLayout meta=u.row();
         int color=u.muted;
         if(history) {
-            foot=Ui.date(t.due.toLocalDate())+"  ·  "+state(t);
             if ("sent".equals(t.state)) color=u.good;
             else if("missed".equals(t.state)||"failed".equals(t.state)||"unknown".equals(t.state)) color=u.danger;
-        } else foot=Rules.repeat(t.mask)+"  ·  "+(t.manual()?"Напоминание":"Автоматически");
-        l.addView(u.text(foot,14,color,true),u.fill());
-        if(!t.note.isEmpty()) {
-            l.addView(u.gap(6));
-            l.addView(u.text(t.note,14,u.muted,false),u.fill());
+        }
+        int ink=missing?u.danger:u.accent;
+        TextView badge=u.text(sender(t),13,ink,true);
+        badge.setMaxLines(2);badge.setEllipsize(TextUtils.TruncateAt.END);
+        u.icon(badge,t.manual()?"bell":"sim",ink,16);
+        badge.setBackground(u.round(u.dark?0x289ac9ff:0x160070ff,14));
+        u.pad(badge,9,5);
+        badge.setMaxWidth(u.dp(Math.max(110,(getResources().getConfiguration().screenWidthDp-64)*56/100)));
+        meta.addView(badge,new LinearLayout.LayoutParams(-2,-2));
+        meta.addView(u.hgap(6));
+        TextView status=u.text(history?state(t):Rules.repeat(t.mask),13,color,true);
+        status.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        meta.addView(status,u.flex());
+        l.addView(meta,u.fill());
+        if(missing || !t.note.isEmpty()) {
+            l.addView(u.gap(8));
+            l.addView(u.text(missing?"SIM недоступна. Выберите другую в настройках этого SMS.":t.note,
+                    14,missing?u.danger:u.muted,false),u.fill());
         }
         l.setOnClickListener(v->details(t));
         return l;
@@ -205,21 +258,37 @@ public final class MainActivity extends Activity {
     }
     private void details(Item t) {
         boolean h=!t.state.isEmpty();
-        String info=(t.name.isEmpty()?"":t.phone+"\n")+Ui.stamp(t.due)+"\n"
-                +(h?state(t):Rules.repeat(t.mask)+" · "+(t.manual()?"Напоминание":"Автоматически"))
-                +(t.note.isEmpty()?"":"\n"+t.note)+"\n\n"+t.body;
-        if(h && "sent".equals(t.state)) info+="\n\nСеть подтвердила отправку. Доставка получателю не проверялась.";
-        if(h && t.state.equals("pending")) info+="\n\nЧтобы избежать дубля, сначала проверьте исходящие.";
-        AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle(t.title()).setMessage(info)
-             .setNegativeButton("Закрыть",null);
+        LinearLayout content=u.col();
+        Dialog d=u.sheet(t.title(),content);
+        if(!t.name.isEmpty()) {
+            content.addView(u.text(t.phone,16,u.muted,false),u.fill());
+            content.addView(u.gap(8));
+        }
+        content.addView(u.text(Ui.stamp(t.due)+" · "+Rules.repeat(t.mask),16,u.ink,true),u.fill());
+        content.addView(u.gap(6));
+        TextView via=u.text(sender(t),15,u.accent,true);
+        u.icon(via,t.manual()?"bell":"sim",u.accent,18);
+        content.addView(via,u.fill());
+        content.addView(u.gap(12));
+        TextView msg=u.text(t.body,17,u.ink,false);
+        msg.setBackground(u.round(u.dark?0x28549fee:0xbfffffff,17));u.pad(msg,14,14);
+        msg.setTextIsSelectable(true);
+        content.addView(msg,u.fill());
         if(h) {
-            if(t.manual()) d.setPositiveButton("В сообщения",(x,y)->openSms(t));
-            else d.setPositiveButton("Создать похожее",(x,y)->compose(t.id,true));
-            if(!"pending".equals(t.state) || System.currentTimeMillis()-t.started>Rules.GRACE)
-                d.setNeutralButton("Удалить",(x,y)->remove(t,true));
-        } else {
-            d.setPositiveButton("Изменить",(x,y)->compose(t.id,false));
-            d.setNeutralButton("Отменить SMS",(x,y)->remove(t,false));
+            content.addView(u.gap(12));
+            String detail=state(t)+(t.note.isEmpty()?"":"\n"+t.note);
+            if("sent".equals(t.state))detail+="\nДоставка адресату не проверялась.";
+            if("pending".equals(t.state))detail+="\nПеред повтором проверьте исходящие.";
+            content.addView(u.text(detail,15,u.muted,false),u.fill());
+        }
+        content.addView(u.gap(18));
+        content.addView(u.button(h?(t.manual()?"В сообщения":"Создать похожее"):"Изменить SMS",true,v->{
+            d.dismiss();
+            if(h && t.manual())openSms(t);else compose(t.id,h);
+        }),u.fill());
+        if(!h || !"pending".equals(t.state) || System.currentTimeMillis()-t.started>Rules.GRACE){
+            TextView remove=u.action(h?"Удалить запись":"Отменить отправку",v->{d.dismiss();remove(t,h);});
+            remove.setTextColor(u.danger);content.addView(remove,u.fill());
         }
         d.show();
     }
@@ -266,14 +335,24 @@ public final class MainActivity extends Activity {
         }
     }
     private void help() {
-        new AlertDialog.Builder(this).setTitle("Как работает расписание")
-            .setMessage("Автоотправка идёт через основную SIM для SMS. При её смене сохраните планы заново. "
-                +"Стоимость зависит от тарифа и числа частей.\n\nВремя местное. После перезагрузки разблокируйте телефон. "
-                +"При задержке более 15 минут отправка пропускается. После принудительной остановки откройте приложение снова."
-                +"\n\nДля HONOR разрешите автозапуск и работу в фоне в настройках запуска приложений."
-                +"\n\nУведомления нужны для напоминаний и сообщений об ошибках. В истории хранятся до 100 последних записей."
-                +"\n\nSMS по времени 1.0")
-            .setNegativeButton("Закрыть",null).setNeutralButton("Уведомления",(x,y)->notifications())
-            .setPositiveButton("Настройки",(x,y)->u.settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)).show();
+        LinearLayout column=u.col();
+        Dialog dialog=u.sheet("Настройки",column);
+        TextView sim=u.text("SIM для отправки",17,u.ink,true);
+        u.icon(sim,"sim",u.accent,20);column.addView(sim,u.fill());
+        column.addView(u.gap(8));
+        column.addView(u.text("В каждом SMS можно выбрать отдельную SIM. Для списка карт разрешите доступ к телефону. Если карта отключена, сообщение не уйдёт с другой SIM.",15,u.muted,false),u.fill());
+        column.addView(u.gap(14));
+        column.addView(u.button("Разрешения приложения",false,v->{dialog.dismiss();u.settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);}),u.fill());
+        column.addView(u.gap(8));
+        column.addView(u.button("Уведомления об ошибках",false,v->{dialog.dismiss();notifications();}),u.fill());
+        column.addView(u.gap(20));
+        column.addView(u.text("Как работает расписание",17,u.ink,true),u.fill());
+        column.addView(u.gap(8));
+        column.addView(u.text("Время местное. После перезагрузки разблокируйте телефон. После принудительной остановки откройте приложение. Задержки больше 15 минут считаются пропуском."
+            +"\n\nНа HONOR разрешите автозапуск и работу в фоне. Стоимость каждой части SMS зависит от тарифа оператора."
+            +"\n\nВ истории хранятся до 100 последних записей.",15,u.muted,false),u.fill());
+        column.addView(u.gap(18));
+        column.addView(u.label("SMS по времени  ·  1.1",13,u.muted,false),u.fill());
+        dialog.show();
     }
 }

@@ -38,7 +38,7 @@ adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell wm size 720x1520
 adb shell wm density 320
-adb install -r -t out/Sapphire-SMS-1.0.apk
+adb install -r -t out/Sapphire-SMS-1.1.apk
 adb install -r -t out/smoke.apk
 adb shell am start -W -n ru.sapphire.sms/.MainActivity
 adb shell cmd appops set ru.sapphire.sms SCHEDULE_EXACT_ALARM allow

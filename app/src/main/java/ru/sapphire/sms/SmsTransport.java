@@ -34,7 +34,7 @@ final class SmsTransport {
                 :PackageManager.FEATURE_TELEPHONY;
         if(!c.getPackageManager().hasSystemFeature(feature))
             throw new UnsupportedOperationException("Телефон не поддерживает SMS");
-        if(h.sim!=selectedSim()) throw new IllegalStateException("SIM для SMS изменилась. Проверьте расписание.");
+        Sims.require(c,h);
         SmsManager sms;
         if(Build.VERSION.SDK_INT>=31) {
             SmsManager base=c.getSystemService(SmsManager.class);
@@ -48,7 +48,7 @@ final class SmsTransport {
             throw new IllegalArgumentException("Не удалось разделить SMS. Сократите текст.");
         ArrayList<PendingIntent> sent=new ArrayList<>(total);
         for(int i=0;i<total;i++) sent.add(sentIntent(c,h,i,total));
-        if (selectedSim()!=h.sim) throw new IllegalStateException("SIM для SMS изменилась");
+        Sims.require(c,h);
         if(total==1) sms.sendTextMessage(number,null,h.body,sent.get(0),null);
         else sms.sendMultipartTextMessage(number,null,parts,sent,null);
     }

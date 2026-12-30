@@ -17,9 +17,12 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 
 public final class ComposeActivity extends Activity {
-    private static final int PICK=20,SMS=21,NOTIFY=22,EXACT=23;
+    private static final int PICK=20,SMS=21,NOTIFY=22,EXACT=23,PHONE=25;
     private static final int LIMIT=1000;
     private Ui u;
+    SimPicker picker;
+    private View simGap;
+    private static final DateTimeFormatter SHORT_DATE=DateTimeFormatter.ofPattern("d MMM",Ui.RU);
     private EditText phone,body;
     private TextView person,count,whenDate,whenTime,repeat,mode,hint,commit,next;
     private LocalDateTime when;
@@ -41,9 +44,11 @@ public final class ComposeActivity extends Activity {
         String number="",message="";
         long id=getIntent().getLongExtra("id",0);
         boolean copy=getIntent().getBooleanExtra("copy",false);
+        Item source=null;
         if(b==null && id>0) {
             Item t=Store.get(this).find(id,copy);
             if(t==null){u.toast("Запись уже изменилась. Проверьте историю."); finish();return;}
+            source=t;
             number=t.phone;
             message=t.body;
             name=t.name;
@@ -69,93 +74,116 @@ public final class ComposeActivity extends Activity {
 
         LinearLayout root=u.col();
         LinearLayout bar=u.row();
-        u.pad(bar,12,6);
-        TextView back=u.action("‹  Назад",v->leave());
-        bar.addView(back);
-        bar.addView(u.hgap(10));
-        bar.addView(u.text(edit==0?"Новое SMS":"Изменить SMS",22,u.ink,true),u.flex());
+        u.pad(bar,16,6);
+        bar.addView(u.circle("back","Назад",v->leave()),u.size(46,46));
+        bar.addView(u.label(edit==0?"Новое SMS":"Изменить SMS",21,u.ink,true),u.flex());
+        bar.addView(u.hgap(46));
         root.addView(bar,u.fill());
         ScrollView scroll=new ScrollView(this);
         LinearLayout content=u.col();
         content.setFocusableInTouchMode(true);
-        u.pad(content,16,2);
+        u.pad(content,15,8);
+        u.scrollGlass(scroll,content);
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
 
         LinearLayout card=u.panel();
-        card.setPadding(u.dp(16),u.dp(6),u.dp(16),u.dp(16));
+        u.pad(card,16,9);
         LinearLayout who=u.row();
-        who.addView(u.text("Кому",16,u.ink,true),u.flex());
-        who.addView(u.action("Из контактов",v->pick()));
-        card.addView(who,u.fill());
+        who.addView(u.text("Кому",15,u.muted,true));
+        who.addView(u.hgap(12));
         phone=u.field("Номер телефона");
         phone.setInputType(InputType.TYPE_CLASS_PHONE);
         phone.setSingleLine(true);
         phone.setFilters(new InputFilter[]{limit(64,"Слишком длинный номер")});
         phone.setText(number);
         phone.setContentDescription("Номер получателя");
-        card.addView(phone,u.fill());
+        phone.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        who.addView(phone,u.flex());
+        ImageButton contact=u.circle("contact","Из контактов",v->pick());
+        contact.setImageDrawable(u.glyph("contact",u.accent,23));
+        contact.setBackground(u.ripple(u.dark?0x4a457dc6:0xabffffff,23));
+        who.addView(contact,u.size(44,44));
+        card.addView(who,u.fill());
         person=u.text("",15,u.good,true);
-        u.pad(person,2,6);
+        u.pad(person,0,4);
         card.addView(person,u.fill());
         phone.addTextChangedListener(watch(()->{name=""; showName();}));
         showName();
-        card.addView(u.gap(12));
-        LinearLayout msg=u.row();
-        msg.addView(u.text("Сообщение",16,u.ink,true),u.flex());
-        count=u.text("",13,u.muted,false);
-        msg.addView(count);
-        card.addView(msg,u.fill());
-        card.addView(u.gap(10));
-        body=u.field("Текст SMS");
+        card.addView(u.gap(7));
+        card.addView(u.divider());
+        card.addView(u.gap(4));
+        body=u.field("Текст сообщения");
         body.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         body.setGravity(Gravity.TOP|Gravity.START);
         body.setMinLines(3);
         body.setContentDescription("Текст SMS");
         body.setFilters(new InputFilter[]{limit(LIMIT,"Максимум 1000 знаков. Сократите текст.")});
         body.setText(message);
+        count=u.text("",12,u.muted,false);
+        count.setGravity(Gravity.END);
         body.addTextChangedListener(watch(this::counter));
         card.addView(body,u.fill());
+        card.addView(count,u.fill());
         counter();
         content.addView(card,u.fill());
-        content.addView(u.gap(12));
+        simGap=u.gap(12);
+        content.addView(simGap);
+        picker=new SimPicker(u,source,b,this::askPhone,this::updateSummary);
+        content.addView(picker.box,u.fill());
 
+        content.addView(u.gap(12));
         LinearLayout schedule=u.panel();
-        u.pad(schedule,16,12);
-        schedule.addView(u.text("Когда отправить",16,u.ink,true));
-        schedule.addView(u.gap(12));
+        u.pad(schedule,13,9);
         LinearLayout datetime=u.row();
         whenDate=u.button("",false,v->pickDate());
         whenTime=u.button("",false,v->pickTime());
-        whenDate.setTextSize(16);
-        whenTime.setTextSize(20);
-        datetime.addView(whenDate,new LinearLayout.LayoutParams(0,-2,1.55f));
+        whenDate.setTextSize(16);whenTime.setTextSize(19);
+        whenDate.setTextColor(u.ink);whenTime.setTextColor(u.ink);
+        u.icon(whenDate,"calendar",u.accent,20);
+        u.icon(whenTime,"time",u.accent,20);
+        datetime.addView(whenDate,new LinearLayout.LayoutParams(0,-2,1.32f));
         datetime.addView(u.hgap(8));
         datetime.addView(whenTime,u.flex());
         schedule.addView(datetime,u.fill());
-        schedule.addView(u.gap(8));
+        LinearLayout quick=u.row();
+        for(String s:new String[]{"+15 мин","+1 час","Завтра"}){
+            TextView shortcut=u.action(s,v->{
+                LocalDateTime now=LocalDateTime.now().withSecond(0).withNano(0);
+                if(s.equals("Завтра")) when=now.toLocalDate().plusDays(1).atTime(when.toLocalTime());
+                else when=now.plusMinutes(s.equals("+15 мин")?15:60);
+                update();
+            });
+            shortcut.setTextSize(14);
+            u.pad(shortcut,2,6);
+            shortcut.setMinimumHeight(u.dp(44));shortcut.setMinHeight(u.dp(44));
+            quick.addView(shortcut,u.flex());
+        }
+        schedule.addView(quick,u.fill());
+        schedule.addView(u.divider());
         repeat=u.action("",v->pickRepeat());
         mode=u.action("",v->pickMode());
-        schedule.addView(option("Повтор",repeat),u.fill());
-        schedule.addView(option("Режим",mode),u.fill());
-        next=u.text("",14,u.muted,false);
-        schedule.addView(u.gap(4));
-        schedule.addView(next,u.fill());
+        schedule.addView(option("repeat","Повтор",repeat),u.fill());
+        schedule.addView(u.divider());
+        schedule.addView(option("send","Отправка",mode),u.fill());
         content.addView(schedule,u.fill());
-        hint=u.text("",14,u.muted,false);
+        hint=u.label("",13,u.muted,false);
         u.pad(hint,4,8);
         content.addView(hint,u.fill());
-        alerts=u.action("Включить уведомления об ошибках",v->{
+        alerts=u.action("Уведомлять об ошибках",v->{
             if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                     !=PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},24);
             } else u.notificationSettings();
         });
-        alerts.setTextSize(15);
+        alerts.setTextSize(14);
         content.addView(alerts,u.fill());
 
         LinearLayout bottom=u.col();
-        u.pad(bottom,16,10);
+        u.pad(bottom,17,8);
+        next=u.label("",14,u.ink,true);
+        next.setMaxLines(2);next.setEllipsize(TextUtils.TruncateAt.END);
+        bottom.addView(next,u.fill());bottom.addView(u.gap(8));
         commit=u.button("",true,v->prepare());
         bottom.addView(commit,u.fill());
         root.addView(bottom,u.fill());
@@ -166,19 +194,26 @@ public final class ComposeActivity extends Activity {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::leave);
     }
 
-    private LinearLayout option(String label,TextView value) {
+    private LinearLayout option(String glyph,String label,TextView value) {
         LinearLayout r=u.row();
-        r.addView(u.text(label,16,u.ink,false));
-        r.addView(u.hgap(8));
+        u.pad(r,4,0);
+        r.addView(u.symbol(glyph,u.accent,20),u.size(22,25));
+        r.addView(u.hgap(9));
+        r.addView(u.text(label,15,u.ink,true));
+        r.addView(u.hgap(3));
         value.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        value.setTextColor(u.muted);value.setTextSize(15);
+        value.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,u.glyph("next",u.muted,15),null);
+        value.setCompoundDrawablePadding(u.dp(3));u.pad(value,2,6);
         r.addView(value,u.flex());
+        r.setOnClickListener(v->value.performClick());
         return r;
     }
 
     @SuppressWarnings("deprecation") @Override public void onBackPressed(){leave();}
     private void leave(){
         if(saved || (name.equals(originalName) && phone.getText().toString().equals(originalNumber) && body.getText().toString().equals(originalBody)
-                && when.equals(originalTime) && mask==originalMask && manual==originalMode)) {finish();return;}
+                && when.equals(originalTime) && mask==originalMask && manual==originalMode && (manual || !picker.dirty()))) {finish();return;}
         new AlertDialog.Builder(this).setTitle("Выйти без сохранения?")
                 .setMessage(edit==0?"Черновик будет удалён.":"Прежнее расписание сохранится.")
                 .setNegativeButton("Остаться",null).setPositiveButton("Выйти",(d,w)->finish()).show();
@@ -187,6 +222,7 @@ public final class ComposeActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);
         if(phone==null) return;
+        picker.save(b);
         b.putLong("edit",edit); b.putString("version",version);
         b.putString("name",name); b.putString("phone",phone.getText().toString());
         b.putString("body",body.getText().toString()); b.putString("when",when.toString());
@@ -230,17 +266,32 @@ public final class ComposeActivity extends Activity {
     }
     private void update(){
         alerts.setVisibility(manual || Planner.notifications(this)? View.GONE:View.VISIBLE);
-        whenDate.setText(when.format(CAL));
+        whenDate.setText(when.toLocalDate().equals(LocalDate.now())?"Сегодня":
+             when.toLocalDate().equals(LocalDate.now().plusDays(1))?"Завтра":
+             when.getYear()==LocalDate.now().getYear()?when.format(SHORT_DATE):when.format(CAL));
         whenTime.setText(when.format(Ui.CLOCK));
-        whenDate.setContentDescription("Дата "+whenDate.getText());
+        whenDate.setContentDescription("Дата "+when.format(CAL));
         whenTime.setContentDescription("Время "+whenTime.getText());
-        repeat.setText(Rules.repeat(mask)+"  ›");
-        mode.setText(manual?"Напомнить  ›":"Автоматически  ›");
-        LocalDateTime at=Rules.first(when,mask);
-        next.setText((mask==0?"":"Первый раз · ")+Ui.stamp(at));
-        hint.setText(manual?"В назначенное время придёт напоминание. Отправку нужно подтвердить в «Сообщениях»."
-                :"Основная SIM для SMS · Местное время\nКаждая часть оплачивается по тарифу.");
+        repeat.setText(Rules.repeat(mask));
+        mode.setText(manual?"Напомнить":"Автоматически");
+        simGap.setVisibility(manual?View.GONE:View.VISIBLE);
+        picker.refresh(manual);
+        updateSummary();
+        hint.setText(manual?"Уведомление откроет готовую SMS. Отправьте её вручную.":"Каждая часть SMS оплачивается по тарифу.");
         commit.setText(edit!=0?"Сохранить изменения":manual?"Создать напоминание":"Запланировать SMS");
+        u.buttonArt(commit,edit!=0?"check":manual?"bell":"send");
+    }
+    private void updateSummary(){
+        LocalDateTime at=Rules.first(when,mask);
+        next.setText(Ui.stamp(at)+(manual?"  ·  Напоминание":"  ·  "+picker.summary()));
+    }
+    private void askPhone(){
+        if(Sims.permitted(this)){ update();return; }
+        new AlertDialog.Builder(this).setTitle("С какой SIM отправлять?")
+            .setMessage("Разрешите доступ к телефону, чтобы увидеть SIM-карты и их названия. Выбор сохранится для этого SMS и его повторов. Приложение не запрашивает журнал звонков.")
+            .setNegativeButton("Позже",null)
+            .setPositiveButton("Показать SIM",(d,w)->requestPermissions(
+                new String[]{Manifest.permission.READ_PHONE_STATE},PHONE)).show();
     }
     private void pick(){
         try {startActivityForResult(new Intent(Intent.ACTION_PICK,Phone.CONTENT_URI),PICK);}
@@ -284,7 +335,9 @@ public final class ComposeActivity extends Activity {
     private void pickRepeat(){
         String[] options={"Один раз","Каждый день","По будням","По выходным","Выбрать дни недели"};
         int[] masks={0,127,31,96};
-        new AlertDialog.Builder(this).setTitle("Повтор").setItems(options,(dialog,i)->{
+        int selected=4;
+        for(int i=0;i<4;i++)if(mask==masks[i])selected=i;
+        u.options("Повтор",options,selected,i->{
             if(i<4){mask=masks[i];update();return;}
             String[] days={"Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"};
             boolean[] on=new boolean[7];
@@ -298,14 +351,11 @@ public final class ComposeActivity extends Activity {
                         mask=m;
                         update();
                     }).show();
-        }).show();
+        });
     }
     private void pickMode(){
-        new AlertDialog.Builder(this).setTitle("Режим отправки")
-            .setItems(new String[]{"Отправить автоматически","Напомнить и открыть «Сообщения»"},(d,i)->{
-                manual=i==1;
-                update();
-            }).show();
+        u.options("Способ отправки",new String[]{"Отправить автоматически","Напомнить и открыть «Сообщения»"},
+                manual?1:0,i->{manual=i==1;update();});
     }
     private void offerManual(String reason){
         new AlertDialog.Builder(this).setTitle("Автоотправка недоступна")
@@ -316,6 +366,16 @@ public final class ComposeActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
+        if(code==PHONE){
+            update();
+            if(!Sims.permitted(this)) {
+                new AlertDialog.Builder(this).setTitle("Выбор SIM недоступен")
+                    .setMessage("Включите доступ «Телефон» в разрешениях приложения. Без него можно отправлять с основной SIM для SMS, если она задана в Android.")
+                    .setNegativeButton("Закрыть",null)
+                    .setPositiveButton("Настройки",(d,w)->u.settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)).show();
+            }
+            return;
+        }
         if(code==24){
             if(Planner.notifications(this)) update(); else notifyDenied();
             return;
@@ -357,12 +417,11 @@ public final class ComposeActivity extends Activity {
         }
         t.sim=-1;
         if(!manual){
+            if(!picker.put(t))return;
             if(!SmsTransport.permitted(this)){
                 requestPermissions(new String[]{Manifest.permission.SEND_SMS},SMS);
                 return;
             }
-            try { t.sim=SmsTransport.selectedSim(); }
-            catch(RuntimeException e){offerManual("Выберите основную SIM для SMS в настройках телефона.");return;}
         } else {
             if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                     !=PackageManager.PERMISSION_GRANTED){
@@ -385,13 +444,30 @@ public final class ComposeActivity extends Activity {
             return;
         }
         int n=segments(t.body);
-        String info=(name.isEmpty()?"":name+"\n")+t.phone+"\n"+t.due.format(CAL)+" в "+t.due.format(Ui.CLOCK)
-                +"\n"+Rules.repeat(t.mask)+(t.mask!=0?" до отмены":"")+"\n\n"+t.body+"\n\n"
-                +(manual?"Отправите вручную после напоминания.":"Автоматически с основной SIM для SMS. "
-                +(n>0?"Частей за отправку ≈ "+n+". ":"")+"Оплата по тарифу оператора.");
-        new AlertDialog.Builder(this).setTitle(manual?"Создать напоминание?":"Запланировать отправку?")
-                .setMessage(info).setNegativeButton("Назад",null)
-                .setPositiveButton(edit!=0?"Сохранить":"Запланировать",(d,w)->save(t)).show();
+        LinearLayout content=u.col();
+        Dialog d=u.sheet(manual?"Новое напоминание":"Проверьте SMS",content);
+        content.addView(u.text(t.title(),19,u.ink,true),u.fill());
+        if(!name.isEmpty())content.addView(u.text(t.phone,15,u.muted,false),u.fill());
+        content.addView(u.gap(12));
+        TextView from=u.text(manual?"Вручную в «Сообщениях»":t.simLabel,16,u.accent,true);
+        u.icon(from,manual?"bell":"sim",u.accent,19);
+        content.addView(from,u.fill());
+        content.addView(u.gap(8));
+        TextView date=u.text(t.due.format(CAL)+" в "+t.due.format(Ui.CLOCK),16,u.ink,true);
+        u.icon(date,"time",u.accent,19);
+        content.addView(date,u.fill());
+        content.addView(u.gap(6));
+        content.addView(u.text(Rules.repeat(t.mask)+(t.mask!=0?" до отмены":""),15,u.muted,false),u.fill());
+        content.addView(u.gap(14));
+        TextView msg=u.text(t.body,16,u.ink,false);
+        msg.setBackground(u.round(u.dark?0x355691e5:0xbfffffff,17));u.pad(msg,14,12);
+        content.addView(msg,u.fill());
+        content.addView(u.gap(14));
+        content.addView(u.text(manual?"Отправку нужно подтвердить вручную.":(n>0?"Частей SMS ≈ "+n+". ":"")
+                +"Оплата по тарифу оператора.",14,u.muted,false),u.fill());
+        content.addView(u.gap(14));
+        content.addView(u.button(edit!=0?"Сохранить":"Запланировать",true,v->{d.dismiss();save(t);}),u.fill());
+        d.show();
     }
     private void save(Item t){
         if(saved)return;
@@ -400,9 +476,9 @@ public final class ComposeActivity extends Activity {
             return;
         }
         if(!t.manual()){
-            try { if(!SmsTransport.permitted(this) || t.sim!=SmsTransport.selectedSim()){
+            try { if(!SmsTransport.permitted(this) || !Sims.valid(this,t)){
                 u.toast("Изменились разрешения или SIM. Проверьте настройки.");return;
-            }} catch(RuntimeException ex) {u.toast("Проверьте основную SIM для SMS.");return;}
+            }} catch(RuntimeException ex) {u.toast("Проверьте выбранную SIM для SMS.");return;}
         }
         try {
             Store.get(this).save(this,t);
