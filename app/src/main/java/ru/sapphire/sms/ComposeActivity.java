@@ -78,7 +78,7 @@ public final class ComposeActivity extends Activity {
         ScrollView scroll=new ScrollView(this);
         LinearLayout content=u.col();
         content.setFocusableInTouchMode(true);
-        u.pad(content,16,6);
+        u.pad(content,16,2);
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
 
@@ -100,7 +100,7 @@ public final class ComposeActivity extends Activity {
         card.addView(person,u.fill());
         phone.addTextChangedListener(watch(()->{name=""; showName();}));
         showName();
-        card.addView(u.gap(16));
+        card.addView(u.gap(12));
         LinearLayout msg=u.row();
         msg.addView(u.text("Сообщение",16,u.ink,true),u.flex());
         count=u.text("",13,u.muted,false);
@@ -121,6 +121,7 @@ public final class ComposeActivity extends Activity {
         content.addView(u.gap(12));
 
         LinearLayout schedule=u.panel();
+        u.pad(schedule,16,12);
         schedule.addView(u.text("Когда отправить",16,u.ink,true));
         schedule.addView(u.gap(12));
         LinearLayout datetime=u.row();
@@ -138,11 +139,11 @@ public final class ComposeActivity extends Activity {
         schedule.addView(option("Повтор",repeat),u.fill());
         schedule.addView(option("Режим",mode),u.fill());
         next=u.text("",14,u.muted,false);
-        schedule.addView(u.gap(6));
+        schedule.addView(u.gap(4));
         schedule.addView(next,u.fill());
         content.addView(schedule,u.fill());
         hint=u.text("",14,u.muted,false);
-        u.pad(hint,4,12);
+        u.pad(hint,4,8);
         content.addView(hint,u.fill());
         alerts=u.action("Включить уведомления об ошибках",v->{
             if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -238,7 +239,7 @@ public final class ComposeActivity extends Activity {
         LocalDateTime at=Rules.first(when,mask);
         next.setText((mask==0?"":"Первый раз · ")+Ui.stamp(at));
         hint.setText(manual?"В назначенное время придёт напоминание. Отправку нужно подтвердить в «Сообщениях»."
-                :"С основной SIM для SMS, по местному времени. Оператор может брать плату за каждую часть.");
+                :"Основная SIM для SMS · Местное время\nКаждая часть оплачивается по тарифу.");
         commit.setText(edit!=0?"Сохранить изменения":manual?"Создать напоминание":"Запланировать SMS");
     }
     private void pick(){

@@ -54,3 +54,15 @@ if ! grep -q SMS_SMOKE_OK /tmp/smoke.txt; then
     adb logcat -d -b crash | tail -90
     exit 1
 fi
+
+adb shell wm size 640x1350
+adb shell cmd uimode night yes
+sleep 1
+adb shell am instrument -w -r -e compact 1 ru.sapphire.sms.tests/ru.sapphire.sms.Smoke > /tmp/compact.txt
+grep -v 'capture=' /tmp/compact.txt
+grep 'capture=' /tmp/compact.txt | while IFS= read -r line; do
+    echo "FRAME_BEGIN"
+    echo "$line" | sed 's/^.*capture=//' | fold -w 1800
+    echo "FRAME_END"
+done || true
+grep -q SMS_COMPACT_OK /tmp/compact.txt

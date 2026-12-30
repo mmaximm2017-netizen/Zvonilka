@@ -8,7 +8,6 @@ sdk="${ANDROID_HOME:?Set ANDROID_HOME}"
 bt="$sdk/build-tools/36.0.0"
 jar="$sdk/platforms/android-36/android.jar"
 src=app/src/main
-pkg=ru.sapphire.sms
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/gen" "$work/classes" "$work/dex"

@@ -13,8 +13,9 @@ public final class Smoke extends Instrumentation {
     private int checks=0;
     private Throwable failed;
     private Context ctx;
+    private boolean compact;
 
-    @Override public void onCreate(Bundle b) {super.onCreate(b);start();}
+    @Override public void onCreate(Bundle b) {super.onCreate(b);compact=b!=null && "1".equals(b.getString("compact"));start();}
     private void check(boolean yes,String what) {
         if(!yes) throw new AssertionError(what);
         checks++;
@@ -108,6 +109,36 @@ public final class Smoke extends Instrumentation {
         check(store.list(true).isEmpty(),"clear history");
         ctx.getSystemService(NotificationManager.class).cancelAll();
     }
+    private void callbacks() throws Throwable {
+        Store db=Store.get(ctx);
+        for(int mode=0;mode<2;mode++) {
+            Item[] recipient=new Item[1];
+            main(()->{
+                LocalDateTime time=LocalDateTime.now().minusMinutes(1).withSecond(0).withNano(0);
+                Item t=test("Эмуляция отчёта об отправке",0,time);
+                t.sim=123456;
+                ContentValues values=t.data();
+                values.put("version",Store.token());
+                long id=db.getWritableDatabase().insertOrThrow("queue",null,values);
+                long now=System.currentTimeMillis();
+                recipient[0]=db.claim(db.find(id,false),Rules.due(time,0,now,ZoneId.systemDefault()),now);
+            });
+            Item h=recipient[0];
+            SmsTransport.sentIntent(ctx,h,1,2).send(Activity.RESULT_OK);
+            SmsTransport.sentIntent(ctx,h,0,2).send(mode==0? Activity.RESULT_OK:
+                    android.telephony.SmsManager.RESULT_ERROR_NO_SERVICE);
+            long limit=SystemClock.elapsedRealtime()+5000L;
+            while(SystemClock.elapsedRealtime()<limit && "pending".equals(db.find(h.id,true).state))
+                SystemClock.sleep(100);
+            Item result=db.find(h.id,true);
+            check((mode==0?"sent":"failed").equals(result.state),"result broadcast "+result.state+" "+result.note);
+            if(mode==1)check(result.note.contains("сеть"),"network unavailable");
+        }
+        main(()->{
+            db.clearHistory();
+            ctx.getSystemService(NotificationManager.class).cancelAll();
+        });
+    }
     /** Small device renders for CI review using only synthetic text. */
     private void render(Activity activity,String key) {
         View decor=activity.getWindow().getDecorView();
@@ -132,6 +163,28 @@ public final class Smoke extends Instrumentation {
             MainActivity a=(MainActivity)startActivitySync(new Intent(ctx,MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             waitForIdleSync();
+            if(compact) {
+                SystemClock.sleep(300);
+                main(()->{
+                    check(!SmsTransport.permitted(ctx),"no SMS permission");
+                    check(find(a.getWindow().getDecorView(),"Создать SMS")!=null,"empty dark UI");
+                    render(a,"empty");
+                });
+                Activity small=startActivitySync(new Intent(ctx,ComposeActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                waitForIdleSync();
+                SystemClock.sleep(300);
+                main(()->{
+                    View save=find(small.getWindow().getDecorView(),"Запланировать SMS");
+                    check(save!=null && save.isShown() && save.getWidth()>0,"compact layout");
+                    render(small,"compact");
+                    small.finish();
+                });
+                main(a::finish);
+                result.putString("result","SMS_COMPACT_OK checks="+checks+" API="+Build.VERSION.SDK_INT);
+                finish(Activity.RESULT_OK,result);
+                return;
+            }
             main(()->{
                 check(find(a.getWindow().getDecorView(),"Создать SMS")!=null,"empty UI");
                 data();
@@ -142,6 +195,7 @@ public final class Smoke extends Instrumentation {
                 check(find(a.getWindow().getDecorView(),"По будням")!=null,"recurring description");
             });
             waitForIdleSync();
+            callbacks();
             waitForIdleSync();
             SystemClock.sleep(300);
             main(()->render(a,"queue"));

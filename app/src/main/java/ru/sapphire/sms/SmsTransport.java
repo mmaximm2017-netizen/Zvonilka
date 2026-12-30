@@ -47,20 +47,22 @@ final class SmsTransport {
         if(total==0 || total>255 || !h.body.equals(String.join("",parts)))
             throw new IllegalArgumentException("Не удалось разделить SMS. Сократите текст.");
         ArrayList<PendingIntent> sent=new ArrayList<>(total);
-        for(int i=0;i<total;i++) {
-            Uri uri=new Uri.Builder().scheme("smsresult").authority(c.getPackageName())
-                    .appendPath(Long.toString(h.id)).appendPath(h.version)
-                    .appendPath(Integer.toString(i)).build();
-            Intent result=new Intent(c,SentReceiver.class)
-                    .setAction("ru.sapphire.sms.SENT").setData(uri)
-                    .putExtra("id",h.id).putExtra("token",h.version)
-                    .putExtra("part",i).putExtra("total",total);
-            sent.add(PendingIntent.getBroadcast(c,0,result,
-                    PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT));
-        }
+        for(int i=0;i<total;i++) sent.add(sentIntent(c,h,i,total));
         if (selectedSim()!=h.sim) throw new IllegalStateException("SIM для SMS изменилась");
         if(total==1) sms.sendTextMessage(number,null,h.body,sent.get(0),null);
         else sms.sendMultipartTextMessage(number,null,parts,sent,null);
+    }
+
+    static PendingIntent sentIntent(Context c,Item h,int i,int total) {
+        Uri uri=new Uri.Builder().scheme("smsresult").authority(c.getPackageName())
+                .appendPath(Long.toString(h.id)).appendPath(h.version)
+                .appendPath(Integer.toString(i)).build();
+        Intent result=new Intent(c,SentReceiver.class)
+                .setAction("ru.sapphire.sms.SENT").setData(uri)
+                .putExtra("id",h.id).putExtra("token",h.version)
+                .putExtra("part",i).putExtra("total",total);
+        return PendingIntent.getBroadcast(c,0,result,
+                PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT);
     }
 
     static String error(int code) {
