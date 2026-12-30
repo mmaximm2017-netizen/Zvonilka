@@ -148,6 +148,11 @@ final class Ui {
             catch(RuntimeException ignored) { toast("Откройте настройки приложения вручную"); }
         }
     }
+    void notificationSettings(){
+        try { a.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,a.getPackageName())); }
+        catch(RuntimeException e) { settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS); }
+    }
     void toast(String s){ Toast.makeText(a,s,Toast.LENGTH_LONG).show(); }
     @SuppressWarnings("deprecation") void root(View v){
         Window w=a.getWindow();

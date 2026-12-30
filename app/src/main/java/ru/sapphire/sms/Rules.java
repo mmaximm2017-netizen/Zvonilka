@@ -67,7 +67,7 @@ final class Rules {
             next = first(t.plusDays(1),mask);
             while (millis(next,zone) <= now) next=first(next.plusDays(1),mask);
         }
-        return new Step(t,next,now-millis(t,zone)>GRACE);
+        return new Step(t,next,now-millis(t,zone)>GRACE || zone.getRules().getValidOffsets(t).isEmpty());
     }
 
     static boolean same(String expected, String current) {

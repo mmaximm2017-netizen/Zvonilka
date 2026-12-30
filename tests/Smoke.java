@@ -108,6 +108,22 @@ public final class Smoke extends Instrumentation {
         check(store.list(true).isEmpty(),"clear history");
         ctx.getSystemService(NotificationManager.class).cancelAll();
     }
+    /** Small device renders for CI review using only synthetic text. */
+    private void render(Activity activity,String key) {
+        View decor=activity.getWindow().getDecorView();
+        int w=decor.getWidth(),h=decor.getHeight();
+        check(w>0 && h>0,"visible layout");
+        android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(360,360*h/w,android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c=new android.graphics.Canvas(b);
+        c.scale(360f/w,360f/w);
+        decor.draw(c);
+        java.io.ByteArrayOutputStream o=new java.io.ByteArrayOutputStream();
+        b.compress(android.graphics.Bitmap.CompressFormat.JPEG,72,o);
+        b.recycle();
+        Bundle shot=new Bundle();
+        shot.putString("capture",key+"_"+android.util.Base64.encodeToString(o.toByteArray(),android.util.Base64.NO_WRAP));
+        sendStatus(2,shot);
+    }
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
@@ -126,10 +142,15 @@ public final class Smoke extends Instrumentation {
                 check(find(a.getWindow().getDecorView(),"По будням")!=null,"recurring description");
             });
             waitForIdleSync();
+            waitForIdleSync();
+            SystemClock.sleep(300);
+            main(()->render(a,"queue"));
             Activity form=startActivitySync(new Intent(ctx,ComposeActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             waitForIdleSync();
+            SystemClock.sleep(350);
             main(()->{
+                render(form,"composer");
                 check(find(form.getWindow().getDecorView(),"Новое SMS")!=null,"compose UI");
                 View save=find(form.getWindow().getDecorView(),"Запланировать SMS");
                 check(save!=null,"save button");

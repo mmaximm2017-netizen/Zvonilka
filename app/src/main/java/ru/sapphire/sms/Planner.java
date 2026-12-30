@@ -15,12 +15,15 @@ final class Planner {
         return Build.VERSION.SDK_INT<31 || c.getSystemService(AlarmManager.class).canScheduleExactAlarms();
     }
     static void arm(Context c) {
-        AlarmManager alarms=c.getSystemService(AlarmManager.class);
-        PendingIntent pi=PendingIntent.getBroadcast(c,1,new Intent(c,PlanReceiver.class)
-                .setAction("ru.sapphire.sms.WAKE"),IMM);
         long first=Long.MAX_VALUE;
         ZoneId zone=ZoneId.systemDefault();
         for(Item t:Store.get(c).list(false)) first=Math.min(first,Rules.millis(t.due,zone));
+        schedule(c,first);
+    }
+    private static void schedule(Context c,long first) {
+        AlarmManager alarms=c.getSystemService(AlarmManager.class);
+        PendingIntent pi=PendingIntent.getBroadcast(c,1,new Intent(c,PlanReceiver.class)
+                .setAction("ru.sapphire.sms.WAKE"),IMM);
         if(first==Long.MAX_VALUE) { alarms.cancel(pi); return; }
         if(!exact(c)) throw new SecurityException("Разрешите точные напоминания");
         alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,first,pi);
@@ -75,6 +78,17 @@ final class Planner {
         Store db=Store.get(c);
         ZoneId zone=ZoneId.systemDefault();
         List<Item> rows=db.list(false);
+        // Keep a wakeup if the process dies after a durable claim. Only unclaimed
+        // rows can be picked up. The normal finally block replaces it on success.
+        if(!rows.isEmpty()) {
+            long now=System.currentTimeMillis();
+            long guard=now+60_000L;
+            for(Item t:rows) {
+                long time=Rules.millis(t.due,zone);
+                if(time>now) guard=Math.min(time,guard);
+            }
+            try { schedule(c,guard); } catch(RuntimeException ignored) { }
+        }
         try {
             for(Item t:rows) {
                 long now=System.currentTimeMillis();

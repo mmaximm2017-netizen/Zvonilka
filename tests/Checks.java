@@ -37,6 +37,7 @@ public final class Checks {
         LocalDateTime spring=LocalDateTime.of(2026,3,29,2,30);
         LocalDateTime autumn=LocalDateTime.of(2026,10,25,2,30);
         check(Instant.ofEpochMilli(Rules.millis(spring,berlin)).atZone(berlin).getHour()==3);
+        check(Rules.due(spring,127,Rules.millis(spring,berlin),berlin).expired);
         check(Rules.due(spring,127,Rules.millis(spring,berlin),berlin).next.equals(spring.plusDays(1)));
         check(Rules.due(autumn,127,Rules.millis(autumn,berlin),berlin).next.equals(autumn.plusDays(1)));
         check(Rules.due(autumn.plusDays(1),127,Rules.millis(autumn,berlin)+3600000,berlin)==null);

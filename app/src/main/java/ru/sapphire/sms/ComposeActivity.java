@@ -27,7 +27,8 @@ public final class ComposeActivity extends Activity {
     private long edit;
     private String version="",name="";
     private boolean manual=false,saved=false;
-    private String originalNumber="",originalBody="";
+    private String originalNumber="",originalBody="",originalName="";
+    private TextView alerts;
     private LocalDateTime originalTime;
     private int originalMask;
     private boolean originalMode;
@@ -59,6 +60,7 @@ public final class ComposeActivity extends Activity {
             mask=b.getInt("mask");
             manual=b.getBoolean("manual");
         }
+        originalName=b==null?name:b.getString("originalName","");
         originalNumber=b==null?number:b.getString("on","");
         originalBody=b==null?message:b.getString("ob","");
         originalTime=b==null?when:LocalDateTime.parse(b.getString("ot"));
@@ -89,6 +91,7 @@ public final class ComposeActivity extends Activity {
         phone=u.field("Номер телефона");
         phone.setInputType(InputType.TYPE_CLASS_PHONE);
         phone.setSingleLine(true);
+        phone.setFilters(new InputFilter[]{limit(64,"Слишком длинный номер")});
         phone.setText(number);
         phone.setContentDescription("Номер получателя");
         card.addView(phone,u.fill());
@@ -109,6 +112,7 @@ public final class ComposeActivity extends Activity {
         body.setGravity(Gravity.TOP|Gravity.START);
         body.setMinLines(3);
         body.setContentDescription("Текст SMS");
+        body.setFilters(new InputFilter[]{limit(LIMIT,"Максимум 1000 знаков. Сократите текст.")});
         body.setText(message);
         body.addTextChangedListener(watch(this::counter));
         card.addView(body,u.fill());
@@ -140,6 +144,14 @@ public final class ComposeActivity extends Activity {
         hint=u.text("",14,u.muted,false);
         u.pad(hint,4,12);
         content.addView(hint,u.fill());
+        alerts=u.action("Включить уведомления об ошибках",v->{
+            if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    !=PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},24);
+            } else u.notificationSettings();
+        });
+        alerts.setTextSize(15);
+        content.addView(alerts,u.fill());
 
         LinearLayout bottom=u.col();
         u.pad(bottom,16,10);
@@ -164,7 +176,7 @@ public final class ComposeActivity extends Activity {
 
     @SuppressWarnings("deprecation") @Override public void onBackPressed(){leave();}
     private void leave(){
-        if(saved || (phone.getText().toString().equals(originalNumber) && body.getText().toString().equals(originalBody)
+        if(saved || (name.equals(originalName) && phone.getText().toString().equals(originalNumber) && body.getText().toString().equals(originalBody)
                 && when.equals(originalTime) && mask==originalMask && manual==originalMode)) {finish();return;}
         new AlertDialog.Builder(this).setTitle("Выйти без сохранения?")
                 .setMessage(edit==0?"Черновик будет удалён.":"Прежнее расписание сохранится.")
@@ -178,10 +190,18 @@ public final class ComposeActivity extends Activity {
         b.putString("name",name); b.putString("phone",phone.getText().toString());
         b.putString("body",body.getText().toString()); b.putString("when",when.toString());
         b.putInt("mask",mask); b.putBoolean("manual",manual);
+        b.putString("originalName",originalName);
         b.putString("on",originalNumber); b.putString("ob",originalBody);
         b.putString("ot",originalTime.toString()); b.putInt("om",originalMask); b.putBoolean("oo",originalMode);
     }
 
+    private InputFilter limit(int length,String error){
+        return (src,start,end,dest,lo,hi)->{
+            if(dest.length()-(hi-lo)+(end-start)<=length) return null;
+            u.toast(error);
+            return dest.subSequence(lo,hi);
+        };
+    }
     private TextWatcher watch(Runnable r){
         return new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -203,7 +223,12 @@ public final class ComposeActivity extends Activity {
         count.setText(s.length()>LIMIT?"Лимит "+LIMIT:s.length()+(n<0?" знаков":"  ·  "+n+" SMS"));
         count.setTextColor(s.length()>LIMIT?u.danger:u.muted);
     }
+    @Override protected void onResume(){
+        super.onResume();
+        if(alerts!=null) update();
+    }
     private void update(){
+        alerts.setVisibility(manual || Planner.notifications(this)? View.GONE:View.VISIBLE);
         whenDate.setText(when.format(CAL));
         whenTime.setText(when.format(Ui.CLOCK));
         whenDate.setContentDescription("Дата "+whenDate.getText());
@@ -232,6 +257,7 @@ public final class ComposeActivity extends Activity {
         if(!"content".equals(uri.getScheme())) return;
         try(Cursor c=getContentResolver().query(uri,new String[]{Phone.NUMBER,Phone.DISPLAY_NAME},null,null,null)) {
             if(c!=null && c.moveToFirst() && !c.isNull(0)){
+                if(c.getString(0).length()>64){u.toast("Проверьте номер контакта");return;}
                 phone.setText(c.getString(0));
                 name=c.isNull(1)?"":c.getString(1);
                 showName();
@@ -289,10 +315,20 @@ public final class ComposeActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
+        if(code==24){
+            if(Planner.notifications(this)) update(); else notifyDenied();
+            return;
+        }
         if(code!=SMS && code!=NOTIFY)return;
         if(results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED) {prepare();return;}
         if(code==SMS) offerManual("Нет доступа к отправке SMS. Проверьте разрешения в карточке приложения.");
-        else u.toast("Для напоминаний разрешите уведомления в настройках.");
+        else notifyDenied();
+    }
+    private void notifyDenied(){
+        new AlertDialog.Builder(this).setTitle("Уведомления выключены")
+            .setMessage("Для напоминаний и отчётов об ошибках включите уведомления в настройках Android. Автоматическая отправка может работать без них.")
+            .setNegativeButton("Назад",null)
+            .setPositiveButton("Настройки",(d,w)->u.notificationSettings()).show();
     }
 
     private void prepare(){
@@ -333,8 +369,7 @@ public final class ComposeActivity extends Activity {
                 return;
             }
             if(!Planner.notifications(this)){
-                u.toast("Включите уведомления для напоминаний");
-                u.settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                notifyDenied();
                 return;
             }
         }

@@ -254,10 +254,15 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 !=android.content.pm.PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},45);
-        else {
-            try { startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())); }
-            catch(RuntimeException ex) { u.settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS); }
+        else u.notificationSettings();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==45 && !Planner.notifications(this)) {
+            new AlertDialog.Builder(this).setTitle("Уведомления выключены")
+                .setMessage("Для напоминаний и отчётов об ошибках включите уведомления приложения.")
+                .setNegativeButton("Позже",null)
+                .setPositiveButton("Настройки",(d,w)->u.notificationSettings()).show();
         }
     }
     private void help() {
