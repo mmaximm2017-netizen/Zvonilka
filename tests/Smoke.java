@@ -70,6 +70,10 @@ public final class Smoke extends Instrumentation {
                 old.execSQL("INSERT INTO "+table+"(sim) VALUES(123451),(-1)");
             }
             store.onUpgrade(old,1,2);
+            store.onUpgrade(old,2,3);
+            try(android.database.Cursor r=old.rawQuery("SELECT trace FROM history WHERE trace=''",null)){
+                check(r.getCount()==2,"upgrade preserves old history");
+            }
             for(String table:tables) {
                 try(android.database.Cursor c=old.rawQuery(
                         "SELECT sim FROM "+table+" WHERE sim_label='' AND explicit_sim=0 ORDER BY sim",null)) {
@@ -195,6 +199,7 @@ public final class Smoke extends Instrumentation {
         store.save(ctx,test("Первое",0,future));
         store.save(ctx,test("Второе",0,future));
         check(store.list(false).size()==2,"distinct same-time schedules");
+        check(BackupJob.armed(ctx),"backup scheduled");
         Item old=store.list(false).get(0);
         Item changed=store.find(old.id,false);
         changed.due=future.plusDays(2);
@@ -210,8 +215,10 @@ public final class Smoke extends Instrumentation {
         LocalDateTime past=future.minusMinutes(62);
         store.save(ctx,test("Серия",127,past));
         store.save(ctx,test("Слишком поздно",0,past.minusMinutes(30)));
+        Planner.tick(ctx,"Резервная проверка");
         Planner.tick(ctx);
-        Planner.tick(ctx);
+        check(store.list(true).get(0).trace.contains("Резервная"),"backup source");
+        check(store.list(true).get(1).trace.contains("Превышен"),"expired diagnostics");
         check(store.list(false).size()==1,"only series remains");
         check(store.list(false).get(0).due.equals(past.plusDays(1)),"next cycle");
         check(store.list(true).size()==2,"duplicate tick ignored");
@@ -392,6 +399,8 @@ public final class Smoke extends Instrumentation {
             main(()->{
                 Store store=Store.get(ctx);
                 check(store.list(false).isEmpty(),"system alarm fired");
+                check(!BackupJob.armed(ctx),"backup cancelled");
+                check(store.list(true).get(0).trace.contains("Основной таймер"),"primary trace");
                 check(store.list(true).size()==1 && "manual".equals(store.list(true).get(0).state),
                         "real reminder callback");
                 check(!SmsTransport.permitted(ctx),"never granted SMS");

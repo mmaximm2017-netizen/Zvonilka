@@ -276,6 +276,7 @@ public final class MainActivity extends Activity {
         content.addView(msg,u.fill());
         if(h) {
             content.addView(u.gap(12));
+            if(!t.trace.isEmpty()){content.addView(u.text(t.trace,14,u.muted,false),u.fill());content.addView(u.gap(10));}
             String detail=state(t)+(t.note.isEmpty()?"":"\n"+t.note);
             if("sent".equals(t.state))detail+="\nДоставка адресату не проверялась.";
             if("pending".equals(t.state))detail+="\nПеред повтором проверьте исходящие.";
@@ -337,6 +338,35 @@ public final class MainActivity extends Activity {
     private void help() {
         LinearLayout column=u.col();
         Dialog dialog=u.sheet("Настройки",column);
+        int[] limits={5,15,30,60,120};
+        String[] labels={"5 минут","15 минут","30 минут","1 час","2 часа"};
+        int index=0;
+        for(int i=0;i<limits.length;i++) if(Planner.grace(this)==limits[i])index=i;
+        final int selected=index;
+        column.addView(u.button("Допуск опоздания · "+labels[index],false,v->{
+            dialog.dismiss();
+            u.options("Допуск опоздания",labels,selected,i->{
+                getSharedPreferences("schedule",0).edit().putInt("minutes",limits[i]).apply();
+                help();
+            });
+        }),u.fill());
+        column.addView(u.gap(8));
+        column.addView(u.text("Для всех заданий, включая уже созданные. При большем опоздании отправка пропускается. Через 3 минуты после срока предусмотрена резервная проверка.",14,u.muted,false),u.fill());
+        column.addView(u.gap(14));
+        boolean restricted=Build.VERSION.SDK_INT>=28 && getSystemService(ActivityManager.class).isBackgroundRestricted();
+        boolean exempt=getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+        boolean pending=!store.list(false).isEmpty();
+        String status="Точные напоминания · "+(Planner.exact(this)?"разрешены":"отключены")
+             +"\nРезерв · "+(!pending?"нет заданий":BackupJob.armed(this)?"назначен":"не назначен")
+             +"\nФоновая работа · "+(restricted?"ограничена Android":"нет системного запрета")
+             +"\nОптимизация батареи · "+(exempt?"исключение":"стандартная");
+        column.addView(u.text(status,15,u.ink,true),u.fill());
+        column.addView(u.gap(8));
+        column.addView(u.button("Настройки батареи",false,v->{
+            try{startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}
+            catch(RuntimeException e){u.settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);}
+        }),u.fill());
+        column.addView(u.gap(16));
         TextView sim=u.text("SIM для отправки",17,u.ink,true);
         u.icon(sim,"sim",u.accent,20);column.addView(sim,u.fill());
         column.addView(u.gap(8));
@@ -348,11 +378,11 @@ public final class MainActivity extends Activity {
         column.addView(u.gap(20));
         column.addView(u.text("Как работает расписание",17,u.ink,true),u.fill());
         column.addView(u.gap(8));
-        column.addView(u.text("Время местное. После перезагрузки разблокируйте телефон. После принудительной остановки откройте приложение. Задержки больше 15 минут считаются пропуском."
+        column.addView(u.text("Время местное. После перезагрузки разблокируйте телефон. После принудительной остановки откройте приложение. Откройте запись в истории, чтобы увидеть время проверки и задержку."
             +"\n\nНа HONOR разрешите автозапуск и работу в фоне. Стоимость каждой части SMS зависит от тарифа оператора."
             +"\n\nВ истории хранятся до 100 последних записей.",15,u.muted,false),u.fill());
         column.addView(u.gap(18));
-        column.addView(u.label("SMS по времени  ·  1.1",13,u.muted,false),u.fill());
+        column.addView(u.label("SMS по времени  ·  1.2",13,u.muted,false),u.fill());
         dialog.show();
     }
 }

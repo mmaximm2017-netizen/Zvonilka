@@ -19,6 +19,7 @@ final class Planner {
         ZoneId zone=ZoneId.systemDefault();
         for(Item t:Store.get(c).list(false)) first=Math.min(first,Rules.millis(t.due,zone));
         schedule(c,first);
+        BackupJob.arm(c,first);
     }
     private static void schedule(Context c,long first) {
         AlarmManager alarms=c.getSystemService(AlarmManager.class);
@@ -74,7 +75,11 @@ final class Planner {
     }
 
     /** Single alarm, one pass for all due items. Boot and clock changes use the same path. */
-    static void tick(Context c) {
+    static int grace(Context c){
+        return c.getSharedPreferences("schedule",0).getInt("minutes",15);
+    }
+    static void tick(Context c) {tick(c,"Основной таймер");}
+    static void tick(Context c,String source) {
         Store db=Store.get(c);
         ZoneId zone=ZoneId.systemDefault();
         List<Item> rows=db.list(false);
@@ -92,9 +97,16 @@ final class Planner {
         try {
             for(Item t:rows) {
                 long now=System.currentTimeMillis();
-                Rules.Step s=Rules.due(t.due,t.mask,now,zone);
+                int minutes=grace(c);
+                Rules.Step s=Rules.due(t.due,t.mask,now,zone,minutes*60000L);
                 if (s==null) continue;
-                Item h=db.claim(t,s,now);
+                long lag=Math.max(0,now-Rules.millis(s.due,zone))/1000;
+                String trace=source+" · "+Instant.ofEpochMilli(now).atZone(zone).format(
+                    java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
+                    +"\nЗадержка "+lag/60+" мин "+lag%60+" с. Допуск "+minutes+" мин.";
+                if(s.expired) trace+=zone.getRules().getValidOffsets(s.due).isEmpty()
+                    ?" Время пропущено при переводе часов.":" Превышен допуск. Попытки отправки не было.";
+                Item h=db.claim(t,s,now,trace);
                 if (h!=null) dispatch(c,db,h);
             }
         } finally {

@@ -32,11 +32,11 @@ jobs:
       - name: Android emulator without SMS permission
         run: bash tests/emulator.sh
       - uses: actions/upload-artifact@v6
-        if: hashFiles('out/Sapphire-SMS-1.1.apk') != ''
+        if: hashFiles('out/Sapphire-SMS-1.2.apk') != ''
         with:
-          name: Sapphire-SMS-1.1
+          name: Sapphire-SMS-1.2
           path: |
-            out/Sapphire-SMS-1.1.apk
+            out/Sapphire-SMS-1.2.apk
             out/SHA256SUMS
           if-no-files-found: error
       - uses: actions/upload-artifact@v6

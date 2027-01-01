@@ -9,7 +9,7 @@ final class Item {
     String phone="", name="", body="", version="", state="", note="";
     LocalDateTime due;
     int mask, sim=-1;
-    String simLabel="";
+    String simLabel="",trace="";
     boolean explicitSim;
     long started;
 
@@ -47,7 +47,7 @@ final class Item {
         t.simLabel=value(c,"sim_label");
         t.explicitSim=c.getInt(c.getColumnIndexOrThrow("explicit_sim"))!=0;
         if (c.getColumnIndex("state")>=0) {
-            t.state=value(c,"state");
+            t.state=value(c,"state");t.trace=value(c,"trace");
             t.note=value(c,"note");
             t.started=c.getLong(c.getColumnIndexOrThrow("started"));
         }

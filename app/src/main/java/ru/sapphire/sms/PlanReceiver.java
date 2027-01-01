@@ -13,7 +13,11 @@ public final class PlanReceiver extends BroadcastReceiver {
             case Intent.ACTION_TIME_CHANGED:
             case Intent.ACTION_TIMEZONE_CHANGED:
             case "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED":
-                if(Planner.exact(c)) Planner.tick(c);
+                if(Planner.exact(c)) Planner.tick(c,
+                    i.getAction().equals("ru.sapphire.sms.WAKE")?"Основной таймер":
+                    i.getAction().equals(Intent.ACTION_BOOT_COMPLETED)?"После перезагрузки":
+                    i.getAction().equals(Intent.ACTION_MY_PACKAGE_REPLACED)?"После обновления":
+                    i.getAction().contains("PERMISSION")?"Возврат разрешения":"Смена времени");
                 break;
             default: break;
         }

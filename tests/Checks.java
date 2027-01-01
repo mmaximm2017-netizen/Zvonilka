@@ -22,6 +22,11 @@ public final class Checks {
         check(!Rules.due(t,0,now+899999,z).expired);
         check(!Rules.due(t,0,now+900000,z).expired);
         check(Rules.due(t,0,now+900001,z).expired);
+        for(int m:new int[]{5,15,30,60,120}){
+            long limit=m*60000L;
+            check(!Rules.due(t,127,now+limit,z,limit).expired);
+            check(Rules.due(t,127,now+limit+1,z,limit).expired);
+        }
         check(Rules.due(t,127,now,z).next.equals(t.plusDays(1)));
         check(Rules.due(t,4,now,z).next.equals(t.plusDays(7)));
         check(Rules.first(t,96).equals(t.plusDays(3)));

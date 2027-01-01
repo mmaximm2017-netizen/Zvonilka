@@ -55,6 +55,9 @@ final class Rules {
 
     /** At most one occurrence per check. Never backfill multiple missed days. */
     static Step due(LocalDateTime start, int mask, long now, ZoneId zone) {
+        return due(start,mask,now,zone,GRACE);
+    }
+    static Step due(LocalDateTime start,int mask,long now,ZoneId zone,long grace) {
         LocalDateTime t = first(start, mask);
         if (millis(t, zone) > now) return null;
         LocalDateTime next = null;
@@ -67,7 +70,7 @@ final class Rules {
             next = first(t.plusDays(1),mask);
             while (millis(next,zone) <= now) next=first(next.plusDays(1),mask);
         }
-        return new Step(t,next,now-millis(t,zone)>GRACE || zone.getRules().getValidOffsets(t).isEmpty());
+        return new Step(t,next,now-millis(t,zone)>grace || zone.getRules().getValidOffsets(t).isEmpty());
     }
 
     static boolean same(String expected, String current) {

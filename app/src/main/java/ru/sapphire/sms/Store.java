@@ -15,7 +15,7 @@ final class Store extends SQLiteOpenHelper {
     }
     private static final String SIM_LABEL="sim_label TEXT NOT NULL DEFAULT ''";
     private static final String EXPLICIT_SIM="explicit_sim INTEGER NOT NULL DEFAULT 0";
-    private Store(Context c) { super(c,"schedule.db",null,2); }
+    private Store(Context c) { super(c,"schedule.db",null,3); }
     @Override public void onConfigure(SQLiteDatabase db) {
         db.setForeignKeyConstraintsEnabled(true);
     }
@@ -26,18 +26,19 @@ final class Store extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE queue("+common+")");
         db.execSQL("CREATE INDEX next_due ON queue(due)");
         db.execSQL("CREATE TABLE history("+common+",state TEXT NOT NULL,note TEXT NOT NULL DEFAULT '',"
-                +"started INTEGER NOT NULL,total INTEGER NOT NULL DEFAULT 0)");
+                +"trace TEXT NOT NULL DEFAULT '',started INTEGER NOT NULL,total INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE parts(hid INTEGER REFERENCES history(id) ON DELETE CASCADE,"
                 +"part INTEGER NOT NULL,ok INTEGER NOT NULL,PRIMARY KEY(hid,part))");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int before,int after) {
-        if (before!=1 || after!=2)
+        if (before<1 || after>3)
             throw new IllegalStateException("Нет миграции с версии "+before);
         // Existing rows retain the exact default subscription captured when scheduled.
-        for (String table : new String[]{"queue","history"}) {
+        if(before<2) for (String table : new String[]{"queue","history"}) {
             db.execSQL("ALTER TABLE "+table+" ADD COLUMN "+SIM_LABEL);
             db.execSQL("ALTER TABLE "+table+" ADD COLUMN "+EXPLICIT_SIM);
         }
+        if(before<3 && after>=3) db.execSQL("ALTER TABLE history ADD COLUMN trace TEXT NOT NULL DEFAULT ''");
     }
 
     private static String[] args(long id) { return new String[]{Long.toString(id)}; }
@@ -84,7 +85,8 @@ final class Store extends SQLiteOpenHelper {
     }
 
     /** Commit consumption before the external call. A crash cannot retry this SMS. */
-    Item claim(Item t, Rules.Step step, long now) {
+    Item claim(Item t, Rules.Step step, long now) {return claim(t,step,now,"");}
+    Item claim(Item t, Rules.Step step, long now,String trace) {
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransaction();
         try {
@@ -100,7 +102,7 @@ final class Store extends SQLiteOpenHelper {
             ContentValues v=t.data();
             v.put("version",token());
             v.put("due",step.due.toString());
-            v.put("started",now);
+            v.put("started",now);v.put("trace",trace);
             v.put("state",step.expired?"missed":t.manual()?"manual":"pending");
             long hid=db.insertOrThrow("history",null,v);
             db.execSQL("DELETE FROM history WHERE id <= ? AND (state<>'pending' OR started<?)",
